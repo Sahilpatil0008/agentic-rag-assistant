@@ -123,6 +123,7 @@ async def post_research_stream(req: ResearchRequest):
         workflow = build_workflow()
         initial = make_initial_state(req.question, req.sources, run_id, session_id,
                                      req.max_sub_questions)
+        t0 = time.time()
         acc: dict = {}
         try:
             for update in workflow.stream(initial, stream_mode="updates"):
@@ -131,13 +132,10 @@ async def post_research_stream(req: ResearchRequest):
                         continue
                     acc.update(partial)
                     steps = partial.get("trace") or []
+                    # Only forward real trace steps (nodes like `next_task` return
+                    # no trace — synthetic "running" events would linger in the UI).
                     if steps:
-                        event = steps[-1]
-                    else:
-                        event = {"step": len(acc.get("trace", [])), "node": node_name,
-                                 "action": f"{node_name} running", "status": "running",
-                                 "detail": ""}
-                    yield f"data: {json.dumps(event)}\n\n"
+                        yield f"data: {json.dumps(steps[-1])}\n\n"
             # Persist the completed run
             db = SessionLocal()
             try:
@@ -162,7 +160,7 @@ async def post_research_stream(req: ResearchRequest):
                             "cost_usd": acc.get("cost_usd", 0.0),
                             "tool_calls": acc.get("tool_calls", 0),
                             "retries": sum(acc.get("retries", {}).values()),
-                            "duration_ms": int((time.time() - acc.get("start_time", time.time())) * 1000)},
+                            "duration_ms": int((time.time() - t0) * 1000)},
                 "evidence": [{k: e.get(k) for k in ("id", "source_type", "source_name",
                                                     "source_ref", "page_number",
                                                     "retrieval_score")}
