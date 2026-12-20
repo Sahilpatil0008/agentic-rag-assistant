@@ -1,0 +1,11 @@
+LangGraph Agent Workflows
+
+LangGraph is a framework for building stateful, multi-step AI applications as graphs. Each node in the graph performs one step of work, and edges define the control flow between steps. Conditional edges allow the workflow to branch based on intermediate results.
+
+A typical research agent graph contains these nodes: question classifier, research planner, query decomposer, tool router, retrievers, evidence grader, query rewriter, evidence aggregator, answer generator, and answer verifier. The grader node evaluates retrieved evidence and routes back to the rewriter when evidence is insufficient, creating a retry loop.
+
+LangGraph state is a typed dictionary that flows through the graph. Every node reads the state, performs its work, and returns a partial update. The state accumulates the research plan, sub-questions, retrieved evidence, grades, and the final answer. Execution traces can be persisted from the state for transparency.
+
+Checkpointing in LangGraph allows workflows to pause and resume. This is useful for human-in-the-loop approval steps and for recovering from failures. Persistence is typically backed by SQLite or Postgres.
+
+Compared to linear chains, graph-based agents handle branching, loops, and parallel execution naturally. This makes LangGraph well suited for agentic RAG where retrieval quality must be evaluated and improved iteratively.

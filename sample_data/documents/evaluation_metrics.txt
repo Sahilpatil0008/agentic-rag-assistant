@@ -1,0 +1,9 @@
+Evaluating RAG Systems
+
+RAG evaluation measures answer accuracy, citation correctness, retrieval relevance, latency, token consumption, and cost. Answer accuracy is typically judged against human-reviewed ground truth answers or keyword coverage. Multi-hop accuracy measures performance on questions requiring evidence from multiple sources.
+
+Citation precision is the fraction of citations that point to actually retrieved sources. Citation coverage is the fraction of retrieved evidence that is cited in the answer. High precision with low coverage suggests the answer is grounded but incomplete. Low precision suggests hallucinated or incorrect references.
+
+Retrieval relevance can be measured with precision at k, recall at k, or mean reciprocal rank. Average steps per question and average retries show how much agentic looping is needed. Latency and cost per question determine whether agentic RAG is worth its overhead compared to a single-pass baseline.
+
+A good evaluation dataset includes simple questions, multi-hop questions, cross-source questions, database questions, and insufficient-evidence questions. Insufficient-evidence questions test whether the system honestly reports uncertainty instead of hallucinating. Deterministic keyword scoring is preferred for repeatable automated evaluation, supplemented by human review for important accuracy measurements.

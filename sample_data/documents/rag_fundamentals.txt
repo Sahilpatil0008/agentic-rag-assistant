@@ -1,0 +1,11 @@
+Retrieval-Augmented Generation (RAG) Fundamentals
+
+Retrieval-Augmented Generation is a technique that combines information retrieval with text generation. A RAG system first retrieves relevant passages from a knowledge base, then uses a language model to generate an answer grounded in those passages.
+
+The standard RAG pipeline has four stages: document ingestion, chunking, embedding, and retrieval. During ingestion, documents are split into smaller chunks, typically 500 to 1000 tokens with 10 to 20 percent overlap. Each chunk is converted into a vector embedding using an embedding model such as text-embedding-3-small.
+
+At query time, the user question is embedded with the same model. A vector database such as FAISS or pgvector finds the most similar chunks by cosine similarity. The top-k chunks are passed to the language model as context, along with the question, to generate a grounded answer with citations.
+
+Hybrid retrieval combines vector similarity with keyword search such as BM25. Hybrid retrieval usually outperforms pure vector search because it captures both semantic meaning and exact term matches. Reranking with a cross-encoder can further improve relevance.
+
+Agentic RAG extends standard RAG with planning, tool selection, evidence grading, and retry loops. An agentic system decomposes complex questions into sub-questions, routes each sub-question to the best source, grades the retrieved evidence, and retries with rewritten queries when evidence is insufficient. This improves multi-hop accuracy compared to single-pass RAG.

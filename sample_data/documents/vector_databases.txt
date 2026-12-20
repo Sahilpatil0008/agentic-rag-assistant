@@ -1,0 +1,11 @@
+Vector Databases for RAG Systems
+
+Vector databases store embeddings and support fast similarity search. FAISS is a library for efficient similarity search that runs in memory and is ideal for local development. FAISS supports exact search with IndexFlatIP and approximate search with IVF and HNSW indexes.
+
+PostgreSQL with the pgvector extension is a production option that stores vectors alongside relational data. pgvector supports cosine distance, dot product, and L2 distance operators. An HNSW index on the embedding column enables fast approximate nearest neighbor search at scale.
+
+Choosing between FAISS and pgvector depends on deployment needs. FAISS is simpler for prototypes and single-node deployments. pgvector is better when documents, users, and vectors must live in one transactional database with backups and access control.
+
+Embedding dimensions matter for storage and speed. Common models produce 384, 768, or 1536 dimensional vectors. Smaller dimensions reduce memory but may lower retrieval quality. Chunk size and overlap also affect retrieval quality: smaller chunks improve precision, larger chunks improve recall.
+
+For production RAG, teams often combine vector search with keyword search in a hybrid retrieval layer, then apply reranking. Metadata filtering by document, date, or user is also essential for multi-tenant systems.

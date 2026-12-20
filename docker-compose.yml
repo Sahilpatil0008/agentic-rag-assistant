@@ -1,0 +1,36 @@
+services:
+  backend:
+    build: ./backend
+    ports:
+      - "8000:8000"
+    environment:
+      DATABASE_URL: ${DATABASE_URL:-sqlite:///./data/agentic_rag.db}
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+      OPENAI_MODEL: ${OPENAI_MODEL:-gpt-4o-mini}
+      TAVILY_API_KEY: ${TAVILY_API_KEY:-}
+      MAX_SUB_QUESTIONS: ${MAX_SUB_QUESTIONS:-5}
+      MAX_RETRIES_PER_SUBQ: ${MAX_RETRIES_PER_SUBQ:-2}
+      MAX_RETRIEVAL_OPS: ${MAX_RETRIEVAL_OPS:-15}
+      COST_BUDGET_USD: ${COST_BUDGET_USD:-1.0}
+    volumes:
+      - rag-data:/app/data
+      - ./sample_data:/app/sample_data:ro
+      - ./evaluation:/app/evaluation:ro
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/api/health')"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+
+  frontend:
+    build: ./frontend
+    ports:
+      - "5173:5173"
+    environment:
+      BACKEND_URL: http://backend:8000
+    depends_on:
+      backend:
+        condition: service_healthy
+
+volumes:
+  rag-data:
