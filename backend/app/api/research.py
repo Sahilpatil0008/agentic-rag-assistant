@@ -161,7 +161,8 @@ async def post_research_stream(req: ResearchRequest):
                 "metrics": {"tokens": acc.get("input_tokens", 0) + acc.get("output_tokens", 0),
                             "cost_usd": acc.get("cost_usd", 0.0),
                             "tool_calls": acc.get("tool_calls", 0),
-                            "retries": sum(acc.get("retries", {}).values())},
+                            "retries": sum(acc.get("retries", {}).values()),
+                            "duration_ms": int((time.time() - acc.get("start_time", time.time())) * 1000)},
                 "evidence": [{k: e.get(k) for k in ("id", "source_type", "source_name",
                                                     "source_ref", "page_number",
                                                     "retrieval_score")}

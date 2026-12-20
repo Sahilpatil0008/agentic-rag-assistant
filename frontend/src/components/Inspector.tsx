@@ -16,7 +16,12 @@ export default function Inspector({ plan, trace, metrics, running }: Props) {
     grades.length > 0
       ? grades.reduce((a, b) => a + (b.grade as number), 0) / grades.length
       : null;
-  const subs = (plan?.sub_questions as string[] | undefined) || [];
+  // Sub-questions may be plain strings or structured task objects
+  // ({ question, source_preference, expected_evidence }) — render both.
+  const rawSubs = (plan?.sub_questions as unknown[] | undefined) || [];
+  const subs = rawSubs.map((s) =>
+    typeof s === "string" ? s : ((s as { question?: string })?.question ?? JSON.stringify(s)),
+  );
 
   return (
     <aside className="flex h-full flex-col gap-4 overflow-y-auto">

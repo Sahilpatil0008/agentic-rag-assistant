@@ -33,7 +33,9 @@ export interface RunMetrics {
 export interface ResearchPlan {
   is_multi_hop?: boolean;
   rationale?: string;
-  sub_questions?: string[];
+  sub_questions?: Array<
+    string | { question: string; source_preference?: string; expected_evidence?: string }
+  >;
   [k: string]: unknown;
 }
 
