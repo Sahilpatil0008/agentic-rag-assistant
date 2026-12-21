@@ -103,22 +103,38 @@ def decomposer(state: dict) -> dict:
             "trace": state.get("trace", []) + trace}
 
 
+FILE_CUES = ("file", "document", "upload", "pdf", "docx", "spreadsheet", "excel", "csv")
+DB_CUES = ("table", "database", "sql", "record", "sales", "revenue",
+           "quantity", "product", "customer", "query the")
+WEB_CUES = ("current", "latest", "news", "today", "2025", "2026", "recent")
+
+
+def choose_source(question: str, preference: str | None, sources: list[str]) -> str:
+    """Pick the retrieval tool for a sub-question.
+
+    Priority: explicit plan preference > file/document cues (an uploaded file
+    must win over generic "sales" wording) > structured-data cues > recency
+    cues > default documents.
+    """
+    q = question.lower()
+    if preference in ("documents", "web", "database") and preference in sources:
+        return preference
+    if any(c in q for c in FILE_CUES) and "documents" in sources:
+        return "documents"
+    if any(c in q for c in DB_CUES) and "database" in sources:
+        return "database"
+    if any(c in q for c in WEB_CUES) and "web" in sources:
+        return "web"
+    return "documents" if "documents" in sources else sources[0]
+
+
 def router(state: dict) -> dict:
     """Decide the retrieval source for the current task."""
     state["_node_t0"] = time.time()
     idx = state.get("current_task", 0)
     task = state["tasks"][idx]
-    q = task["question"].lower()
-    pref = task.get("source_preference", "auto")
     sources = state.get("sources", ["documents", "web", "database"])
-    if pref in ("documents", "web", "database") and pref in sources:
-        chosen = pref
-    elif any(w in q for w in ["sales", "revenue", "product", "customer", "table", "database", "record"]):
-        chosen = "database" if "database" in sources else "documents"
-    elif any(w in q for w in ["current", "latest", "news", "today", "2025", "2026", "recent"]):
-        chosen = "web" if "web" in sources else "documents"
-    else:
-        chosen = "documents" if "documents" in sources else sources[0]
+    chosen = choose_source(task["question"], task.get("source_preference"), sources)
     task["chosen_source"] = chosen
     trace = _trace(state, "router", f"Tool selected: {chosen} search",
                    detail=f"Sub-question {idx + 1}: {task['question'][:80]}")

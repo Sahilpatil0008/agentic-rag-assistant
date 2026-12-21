@@ -33,3 +33,16 @@ def test_grader_good_evidence():
     ev = [{"text": "Retrieval-Augmented Generation combines retrieval with generation using a language model and knowledge base."}]
     g = _lexical_grade("What is Retrieval-Augmented Generation?", ev)
     assert g.evidence_score > 0.3
+
+
+def test_router_prefers_uploaded_file_over_sales_wording():
+    """'sales data FILE' must search documents, not the SQL table."""
+    from app.graph.nodes import choose_source
+    sources = ["documents", "database"]
+    assert choose_source("show details about sales data file of order no 1001",
+                         None, sources) == "documents"
+    # but a plain structured question still goes to the database
+    assert choose_source("show me product sales records from the sales table",
+                         None, sources) == "database"
+    # explicit plan preference always wins
+    assert choose_source("sales file", "web", ["documents", "web"]) == "web"

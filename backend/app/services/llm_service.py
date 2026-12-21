@@ -60,6 +60,20 @@ class LLMService:
              "why", "me", "my", "please", "show", "list", "tell", "into", "using", "use"}
 
     @staticmethod
+    def _find_header(text: str) -> str | None:
+        """First line that looks like a table header: ≥3 all-lowercase fields
+        (column names), no numbers, no sentence punctuation."""
+        for line in text.splitlines():
+            line = line.strip()
+            fields = line.split()
+            if (3 <= len(fields) <= 12 and len(line) < 120
+                    and not any(f.isdigit() for f in fields)
+                    and all(f.islower() for f in fields)
+                    and not line.endswith((".", "!", "?"))):
+                return line
+        return None
+
+    @staticmethod
     def _split_sentences(text: str) -> list[str]:
         """Split evidence text into sentence-like segments, dropping headings."""
         out: list[str] = []
@@ -95,21 +109,70 @@ class LLMService:
                     "this question. Please upload relevant documents or enable web search and try again.")
         vocab = Vocabulary.from_texts(ev.get("text", "") for ev in evidence)
         q_words = set(vocab.normalize(question)) or set(content_tokens(question))
+        ev_token_sets = [set(content_tokens(ev.get("text", ""))) for ev in evidence]
+
+        # IDF-style weights: matching a rare term ("1001", "pgvector") is far
+        # stronger evidence than matching a generic one ("data") that appears
+        # across many sources. Generic one-word matches then cannot sneak
+        # irrelevant sentences into the answer.
+        import math
+        n_ev = len(evidence)
+        weights = {}
+        for w in q_words:
+            df = sum(1 for toks in ev_token_sets if w in toks)
+            if df > 0:
+                weights[w] = math.log(1 + (n_ev + 1) / df)
+        total_w = sum(weights.values())
+        if not weights or total_w == 0:
+            # none of the question's content words exist in the evidence
+            return ("I could not find sufficient evidence in the available sources to answer "
+                    "this question. Please upload relevant documents or enable web search and try again.")
+
+        def wfrac(s: str) -> float:
+            matched = set(content_tokens(s)) & weights.keys()
+            return sum(weights[w] for w in matched) / total_w
+
         scored = []
-        for ev in evidence:
-            for s in self._split_sentences(ev.get("text", "")):
-                s_words = set(content_tokens(s))
-                hit = len(q_words & s_words) / len(q_words)
-                if hit <= 0:
+        for ev, toks in zip(evidence, ev_token_sets):
+            text = ev.get("text", "")
+            # (a) sentence candidates from prose
+            for s in self._split_sentences(text):
+                frac = wfrac(s)
+                if frac <= 0:
                     continue
                 # small bonus for evidence retrieved with higher similarity
-                scored.append((hit + 0.05 * float(ev.get("retrieval_score") or 0), s, ev))
+                scored.append((frac + 0.05 * float(ev.get("retrieval_score") or 0), s, ev))
+            # (b) line candidates for tabular/structured evidence (CSV rows,
+            #     table lines, headers) — these rarely end with punctuation
+            #     so sentence splitting alone would drop them entirely.
+            header = self._find_header(text)
+            for line in text.splitlines():
+                line = line.strip()
+                if not line or len(line) < 8 or len(line) > 400:
+                    continue
+                if line[-1] in ".!?":
+                    continue  # already covered as a sentence
+                frac = wfrac(line)
+                if frac <= 0:
+                    continue
+                display = line
+                fields = line.split()
+                # Plain data rows become self-explanatory when prefixed with the
+                # table header from the same source ("order_id date ... | 1001 ...").
+                # Lines that already carry their own formatting (pipes, prose)
+                # are left untouched.
+                if (header and line != header and len(fields) >= 4
+                        and "|" not in line and line[0].isdigit()
+                        and sum(1 for f in fields if f.isdigit()) <= 3):
+                    display = f"{header} | {line}"
+                scored.append((frac + 0.05 * float(ev.get("retrieval_score") or 0),
+                               display, ev))
         scored.sort(key=lambda x: x[0], reverse=True)
         picked, seen = [], set()
         for score, s, ev in scored:
-            # 0.15 ≈ one content-word match on a short question; answers at least one
-            # part of a multi-part question without admitting zero-overlap noise.
-            if score < 0.15:
+            # 0.25 IDF-weighted coverage: a line must carry a meaningful share
+            # of the question's rare-term signal to enter the answer.
+            if score < 0.25:
                 break
             key = s[:60]
             if key in seen:
