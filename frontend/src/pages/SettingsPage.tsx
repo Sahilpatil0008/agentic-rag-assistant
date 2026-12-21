@@ -1,7 +1,4 @@
-import { useEffect, useState } from "react";
-import { Server, KeyRound, Shield, Gauge } from "lucide-react";
-import { api } from "../services/api";
-import type { HealthResponse } from "../types";
+import { Gauge } from "lucide-react";
 
 const LIMITS = [
   ["Max sub-questions", "5 per research request"],
@@ -15,86 +12,8 @@ const LIMITS = [
 ];
 
 export default function SettingsPage() {
-  const [health, setHealth] = useState<HealthResponse | null>(null);
-  const [err, setErr] = useState("");
-
-  useEffect(() => {
-    api
-      .health()
-      .then(setHealth)
-      .catch((e) => setErr(String(e.message || e)));
-  }, []);
-
-  const Row = ({
-    icon,
-    label,
-    ok,
-    okText,
-    badText,
-  }: {
-    icon: React.ReactNode;
-    label: string;
-    ok: boolean | undefined;
-    okText: string;
-    badText: string;
-  }) => (
-    <div className="flex items-center gap-3 border-b border-zinc-100 py-3 last:border-0 dark:border-zinc-800/60">
-      <span className="text-zinc-400">{icon}</span>
-      <span className="flex-1 text-sm font-medium">{label}</span>
-      <span
-        className={`rounded-full px-2.5 py-0.5 text-[11px] font-bold ${
-          ok
-            ? "bg-emerald-100 text-emerald-700 dark:bg-emerald-950 dark:text-emerald-300"
-            : "bg-zinc-100 text-zinc-500 dark:bg-zinc-800 dark:text-zinc-400"
-        }`}
-      >
-        {ok ? okText : badText}
-      </span>
-    </div>
-  );
-
   return (
-    <div className="mx-auto max-w-2xl space-y-4">
-      {err && <p className="text-xs text-red-500">{err}</p>}
-
-      <div className="rounded-xl border border-zinc-200 bg-white p-4 dark:border-zinc-800 dark:bg-zinc-900">
-        <h3 className="mb-1 flex items-center gap-2 text-sm font-semibold">
-          <Server size={14} className="text-sky-500" /> Backend status
-        </h3>
-        {health ? (
-          <>
-            <Row
-              icon={<KeyRound size={14} />}
-              label="OpenAI API"
-              ok={health.openai_configured}
-              okText={`configured (${health.llm_mode})`}
-              badText="not set — extractive mode"
-            />
-            <Row
-              icon={<KeyRound size={14} />}
-              label="Tavily Search API"
-              ok={health.tavily_configured}
-              okText="configured"
-              badText="not set — web search disabled"
-            />
-            <Row
-              icon={<Shield size={14} />}
-              label="Database"
-              ok={health.status === "ok"}
-              okText={health.database}
-              badText="error"
-            />
-            <p className="mt-3 rounded-md bg-zinc-50 p-3 text-[11px] leading-relaxed text-zinc-500 dark:bg-zinc-800/50 dark:text-zinc-400">
-              Keys are read from backend environment variables (<code>.env</code>) and never
-              exposed to the browser. Missing keys surface as explicit configuration errors on
-              the relevant tool — never as fake responses.
-            </p>
-          </>
-        ) : (
-          <p className="text-sm text-zinc-400">Contacting backend…</p>
-        )}
-      </div>
-
+    <div className="mx-auto h-full max-w-2xl space-y-4 overflow-y-auto pr-1">
       <div className="rounded-xl border border-zinc-200 bg-white p-4 dark:border-zinc-800 dark:bg-zinc-900">
         <h3 className="mb-2 flex items-center gap-2 text-sm font-semibold">
           <Gauge size={14} className="text-amber-500" /> Execution limits

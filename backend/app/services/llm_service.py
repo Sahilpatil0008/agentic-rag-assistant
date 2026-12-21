@@ -84,20 +84,21 @@ class LLMService:
     def extractive_answer(self, question: str, evidence: list[dict]) -> str:
         """Compose an answer strictly from evidence sentences ranked by question overlap.
 
-        Sentences are scored by recall of question content-words (stopwords removed),
-        so the most on-point retrieved sentences are cited — never invented text.
+        NLP pipeline: the question is spell-corrected against the evidence
+        vocabulary and both sides are stemmed, so "retrievel augmentd ..." still
+        matches "Retrieval-Augmented Generation ...". Sentences are scored by
+        recall of question content-words — only retrieved text is ever cited.
         """
+        from app.retrieval.nlp import Vocabulary, content_tokens
         if not evidence:
             return ("I could not find sufficient evidence in the available sources to answer "
                     "this question. Please upload relevant documents or enable web search and try again.")
-        q_words = {w for w in re.findall(r"[a-z0-9]+", question.lower())
-                   if w not in self._STOP and len(w) > 1}
-        if not q_words:
-            q_words = set(re.findall(r"[a-z0-9]+", question.lower()))
+        vocab = Vocabulary.from_texts(ev.get("text", "") for ev in evidence)
+        q_words = set(vocab.normalize(question)) or set(content_tokens(question))
         scored = []
         for ev in evidence:
             for s in self._split_sentences(ev.get("text", "")):
-                s_words = set(re.findall(r"[a-z0-9]+", s.lower()))
+                s_words = set(content_tokens(s))
                 hit = len(q_words & s_words) / len(q_words)
                 if hit <= 0:
                     continue

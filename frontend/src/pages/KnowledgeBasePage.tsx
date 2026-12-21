@@ -49,7 +49,7 @@ export default function KnowledgeBasePage() {
   };
 
   return (
-    <div className="mx-auto max-w-4xl space-y-4">
+    <div className="mx-auto h-full max-w-4xl space-y-4 overflow-y-auto pr-1">
       <div
         onClick={() => fileRef.current?.click()}
         onDragOver={(e) => e.preventDefault()}

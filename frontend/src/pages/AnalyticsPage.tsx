@@ -99,7 +99,7 @@ export default function AnalyticsPage() {
   const hasComparison = comparison?.agentic && comparison?.baseline;
 
   return (
-    <div className="mx-auto max-w-6xl space-y-6">
+    <div className="mx-auto h-full max-w-6xl space-y-6 overflow-y-auto pr-1">
       <div className="flex items-center justify-between">
         <h2 className="text-base font-semibold">Analytics</h2>
         <button

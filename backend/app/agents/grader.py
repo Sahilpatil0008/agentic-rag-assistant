@@ -24,17 +24,18 @@ class GradeResult(BaseModel):
 
 
 def _lexical_grade(sub_question: str, evidence: list[dict]) -> GradeResult:
-    stop = LLMService._STOP
+    from app.retrieval.nlp import Vocabulary, content_tokens
     if not evidence:
         return GradeResult(evidence_score=0.0, relevance_score=0.0, coverage_score=0.0,
                            confidence="low", missing_information="No evidence retrieved",
                            retry_recommended=True, explanation="Retrieval returned nothing.")
-    q_tokens = {t for t in re.findall(r"[a-z0-9]+", sub_question.lower())
-                if t not in stop and len(t) > 1} or set(
-        re.findall(r"[a-z0-9]+", sub_question.lower()))
+    # NLP scoring: spell-correct the question against the evidence vocabulary
+    # and stem both sides, so typos don't wrongly mark good evidence as weak.
+    vocab = Vocabulary.from_texts(ev.get("text", "") for ev in evidence)
+    q_tokens = set(vocab.normalize(sub_question)) or set(content_tokens(sub_question))
     best_rel, total_cov = 0.0, 0.0
     for ev in evidence:
-        t_tokens = set(re.findall(r"[a-z0-9]+", ev.get("text", "").lower()))
+        t_tokens = set(content_tokens(ev.get("text", "")))
         rel = len(q_tokens & t_tokens) / len(q_tokens) if q_tokens else 0.0
         best_rel = max(best_rel, rel)
         total_cov = max(total_cov, len(ev.get("text", "")) / 800.0)

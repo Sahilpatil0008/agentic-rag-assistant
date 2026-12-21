@@ -63,6 +63,10 @@ Question → Classification (simple | multi-hop)
 
 - **Live trace (SSE):** each graph node emits its step the moment it runs —
   planner decisions, tool choices, evidence counts, grades, retries, verification.
+- **NLP-robust retrieval:** queries are spell-corrected against the corpus
+  vocabulary (bounded edit distance), stemmed, and ranked with BM25 fused into
+  the vector score — *"What is retrival augmentd generation?"* still finds and
+  answers from the right document.
 - **Hard budgets:** retrieval ops (15), LLM calls, token/cost budgets, timeout.
   On breach the run stops researching and answers from evidence gathered so far,
   recording a `Budget limit reached` step.
@@ -161,6 +165,7 @@ python -m pytest tests/ -v     # ingestion · SQL safety · grader · API integr
 - `docs/database_schema.md` — ER diagram, tables, migrations
 - `docs/evaluation.md` — dataset, scoring, baseline
 - `docs/api_documentation.md` — endpoint reference
+- `docs/deployment.md` — Docker/VPS, Render+Vercel, HTTPS/SSE proxy config
 
 ## Security & reliability
 
