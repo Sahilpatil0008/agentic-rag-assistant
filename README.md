@@ -55,9 +55,32 @@ is much faster. Each run shows its own timing.
 
 ## Results
 
-The full comparison with the single-pass baseline is being measured. Run it yourself with `evaluation/scripts/run_eval.sh`.
+Measured on 23 December 2026 with the 36 questions in `evaluation/datasets`, `qwen3:4b-instruct`, the reranker on, and a
+4-core CPU. Each question ran once per system.
 
-<!-- RESULTS -->
+| | Agentic RAG | Single-pass baseline |
+|---|---|---|
+| **Accuracy, all questions** | **95.8%** | **68.1%** |
+| Simple (8) | 100% | 100% |
+| Multi-hop (8) | 93.8% | 75.0% |
+| Document plus web (6) | 83.3% | 83.3% |
+| Database (8) | 100% | 43.8% |
+| Unanswerable, must refuse (6) | 100% | 33.3% |
+| Citation precision | 98.9% | 96.0% |
+| Average time | 82 s | 20 s |
+| Average tokens | 4,573 | 1,138 |
+| API cost | $0 | $0 |
+
+How to read this:
+
+- **The score is probably a little flattering.** An earlier run scored 87.5%. Its mistakes led to general fixes, such as
+  rejecting a query that ignores the year in the question, and the same questions were then used again. Expect lower
+  accuracy on your own files, and measure it with your own questions.
+- **The agent is about four times slower.** For simple lookups the baseline is just as accurate.
+- **The baseline has no web tool.** Facts from the web that it got right came from the model's memory, without a source.
+- Web questions depend on live search results, so their scores can change between runs.
+
+Repeat it with `evaluation/scripts/run_eval.sh`. The full output is in `evaluation/results/`.
 
 ## Privacy and safety
 
