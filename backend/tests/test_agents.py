@@ -185,3 +185,8 @@ async def test_missing_model_names_the_fix(llm):
     llm.models = []
     with pytest.raises(ModelUnavailable, match="ollama pull"):
         await OllamaClient(transport=httpx.MockTransport(llm)).ensure_ready()
+
+
+def test_repeated_lines_are_dropped_but_table_rows_stay():
+    text = "- A [1].\n- B [2].\n- A [1].\n\n| x |\n| x |"
+    assert writer.drop_repeated_lines(text) == "- A [1].\n- B [2].\n\n| x |\n| x |"

@@ -86,3 +86,22 @@ def test_invented_values_and_hidden_renames_are_rejected(sql):
 async def test_renamed_column_shows_its_real_name_in_evidence(samples):
     item = await run_sql("SELECT customer_name AS manager FROM customers LIMIT 1", await load_datasets())
     assert item["meta"]["columns"] == ["customer_name"] and "manager" not in item["text"]
+
+
+async def test_a_year_in_the_question_cannot_be_ignored(samples):
+    data = await load_datasets()
+    totals = "SELECT region, SUM(units) AS total FROM sales_dataset GROUP BY region ORDER BY total DESC LIMIT 1"
+    with pytest.raises(ToolError, match="2023"):
+        await run_sql(totals, data, "Which region sold the most units in 2023?")
+    assert not (await run_sql(totals, data, "Which region sold the most units?"))["empty"]
+    filtered = totals.replace("GROUP", "WHERE strftime('%Y', date) = '2023' GROUP")
+    assert (await run_sql(filtered, data, "Which region sold the most units in 2023?"))["empty"]
+    # A table without dates cannot be filtered by year.
+    await run_sql("SELECT COUNT(*) AS n FROM customers", data, "How many customers are there in 2026?")
+
+
+async def test_mixed_up_table_aliases_are_repaired(samples):
+    item = await run_sql("SELECT p.product, SUM(s.units * pc.unit_price) AS revenue FROM sales_dataset s "
+                         "JOIN product_catalog p ON s.product = p.product GROUP BY p.product "
+                         "ORDER BY revenue DESC LIMIT 1", await load_datasets())
+    assert item["meta"]["rows"][0][0] == "Laptop"

@@ -170,7 +170,7 @@ async def database_retriever(state: ResearchState, runtime: Ctx) -> dict:
             try:
                 sql = await sql_writer.write_sql(ctx, task["query"], schema, failures)
                 ctx.count_retrieval()
-                result = await dbq.run_sql(sql, available)
+                result = await dbq.run_sql(sql, available, task["question"])
             except (UnsafeQuery, ToolError, ModelOutputError) as exc:
                 failures.append((sql, str(exc)))
                 step.update("Query rejected", status="warning", detail=f"{exc} SQL: {sql}", evidence_count=0)

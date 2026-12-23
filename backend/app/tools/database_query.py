@@ -1,5 +1,6 @@
 """Database Query Tool: the local model writes SQL, which is validated, parameterised and run read-only."""
 import asyncio
+import re
 
 import sqlglot
 from sqlalchemy import select
@@ -94,6 +95,34 @@ def validate_sql(sql: str, allowed_tables: set[str]) -> tuple[str, dict]:
     return tree.transform(bind).sql(dialect="sqlite"), params
 
 
+def repair_qualifiers(sql: str, by_name: dict[str, dict]) -> str:
+    """Point `alias.column` at the joined table that has the column. Small models often mix up table aliases."""
+    try:
+        tree = sqlglot.parse_one(sql, read="sqlite")
+    except sqlglot.errors.SqlglotError:
+        return sql  # validate_sql reports the problem
+    if len(list(tree.find_all(exp.Select))) != 1:
+        return sql
+    columns = {t.alias_or_name.lower(): {c["name"].lower() for c in by_name[t.name.lower()]["columns"]}
+               for t in tree.find_all(exp.Table) if t.name.lower() in by_name}
+    for ref in tree.find_all(exp.Column):
+        name = ref.name.lower()
+        if ref.table and name not in columns.get(ref.table.lower(), set()):
+            owner = next((alias for alias, names in columns.items() if name in names), None)
+            if owner:
+                ref.set("table", exp.to_identifier(owner))
+    return tree.sql(dialect="sqlite")
+
+
+def check_years(question: str, sql: str, used: list[dict]) -> None:
+    """Reject a query that ignores a year in the question, because its totals would be reported for that year."""
+    dated = [c["name"] for d in used for c in d["columns"] if re.match(r"\d{4}-\d\d", str(c.get("min", "")))]
+    missing = [y for y in dict.fromkeys(re.findall(r"\b(?:19|20)\d\d\b", question)) if y not in sql]
+    if dated and missing:
+        raise ToolError(f"The question is about {', '.join(missing)}, but the query does not filter "
+                        f"{' or '.join(dated)} by that year.")
+
+
 def _is_rename(node: exp.Expression) -> bool:
     """True for `column AS other_name`, where the new name adds words the column does not have."""
     return (isinstance(node, exp.Alias) and isinstance(node.this, exp.Column)
@@ -144,17 +173,18 @@ def _cell(value) -> str:
     return "" if value is None else str(value).replace("|", "/")
 
 
-async def run_sql(sql: str, available: list[dict]) -> dict:
+async def run_sql(sql: str, available: list[dict], question: str = "") -> dict:
     """Validate and execute a query. Returns one evidence item built from the actual rows."""
     by_name = {d["table"].lower(): d for d in available}
-    sql = keep_column_names(sql)
+    sql = keep_column_names(repair_qualifiers(sql, by_name))
     safe, params = validate_sql(sql, set(by_name))
+    used = [t.name for t in sqlglot.parse_one(sql, read="sqlite").find_all(exp.Table) if t.name.lower() in by_name]
+    used = list(dict.fromkeys(used))
+    check_years(question, sql, [by_name[t.lower()] for t in used])
     columns, rows = await asyncio.to_thread(execute_read, safe, params)
     empty = not rows or all(v is None for r in rows for v in r)
     if len(set(columns)) != len(columns):
         raise ToolError("SQL failed: duplicate column names, give each output column a unique alias.")
-    used = [t.name for t in sqlglot.parse_one(sql, read="sqlite").find_all(exp.Table) if t.name.lower() in by_name]
-    used = list(dict.fromkeys(used))
     display = sqlglot.parse_one(sql, read="sqlite").sql(dialect="sqlite")
     files = ", ".join(dict.fromkeys(by_name[t.lower()]["filename"] for t in used))
     header = f"Query result ({len(rows)} row{'s' if len(rows) != 1 else ''}) from {files}\nSQL: {display}"

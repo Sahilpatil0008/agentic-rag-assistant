@@ -33,10 +33,24 @@ async def synthesize(ctx: RunContext, question: str, items: list[dict], not_foun
     try:
         text = await ctx.llm_text(with_evidence(items, task), 600, on_token=on_token)
         if text.strip():
-            return text.strip(), True
+            return drop_repeated_lines(text.strip()), True
     except BudgetExceeded:
         pass
     return extractive_answer(question, items), False
+
+
+def drop_repeated_lines(text: str) -> str:
+    """Remove sentences or bullets that a small model wrote twice. Blank lines and table rows stay."""
+    seen: set[str] = set()
+    kept = []
+    for line in text.split("\n"):
+        key = line.strip()
+        if key and not key.startswith("|"):
+            if key in seen:
+                continue
+            seen.add(key)
+        kept.append(line)
+    return "\n".join(kept).strip()
 
 
 def extractive_answer(question: str, items: list[dict], limit: int = 4, only: set[int] | None = None) -> str:
