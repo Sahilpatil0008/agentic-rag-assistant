@@ -26,7 +26,8 @@ ENV PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1 \
 # The models are part of the image, so a Space that wakes up does not download them again.
 RUN ollama serve & \
     until ollama list >/dev/null 2>&1; do sleep 1; done; \
-    ollama pull "$LLM_MODEL" && ollama pull "$EMBEDDING_MODEL"
+    ollama pull "$LLM_MODEL" && ollama pull "$EMBEDDING_MODEL" && \
+    ls "$OLLAMA_MODELS"/blobs/sha256-* >/dev/null  # stop the build if the models are not in this image
 
 COPY --chown=app backend/ ./
 RUN python -c "from app.retrieval.reranker import reranker as r; r.start(); r.wait(); assert r.status == 'ready', r.status"
