@@ -129,7 +129,17 @@ async def resolve_dependencies(ctx: RunContext, task: dict, findings: list[tuple
     """Fill answers from earlier sub-questions into a dependent one."""
     known = "\n".join(f"- {q} -> {a}" for q, a in findings)
     prompt = (f"Already established:\n{known}\n\nNext question: {task['question']}\n\n"
-              "TASK: Return the next question as a short, self-contained question. Replace only its indirect references "
-              "(such as 'that region' or 'the category that sold the most') with the name already established. Add "
-              "nothing else. If it already names its subject, return it unchanged. Do not answer it.")
-    return (await ctx.llm_json(messages(prompt), ResolvedQuestion, 120)).question.strip() or task["question"]
+              "TASK: The next question points to something by description. Replace the whole description with the "
+              "established name. The new question must be shorter and must contain the name. Do not answer it.\n"
+              "Example: with 'Which river is longest? -> The Nile is 6,650 km long', the question 'Which countries does "
+              "the longest river cross?' becomes 'Which countries does the Nile cross?'")
+    resolved = (await ctx.llm_json(messages(prompt), ResolvedQuestion, 120)).question.strip() or task["question"]
+    # A small model sometimes returns the question unchanged. Without the earlier answer the search would go astray.
+    new_words = set(content_tokens(known)) - set(content_tokens(" ".join([task["question"], *(q for q, _ in findings)])))
+    if new_words and not new_words & set(content_tokens(resolved)):
+        return with_findings(task["question"], findings)
+    return resolved
+
+
+def with_findings(question: str, findings: list[tuple[str, str]]) -> str:
+    return f"{question} (known: {'; '.join(a for _, a in findings)})"

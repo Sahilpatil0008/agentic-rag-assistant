@@ -17,6 +17,7 @@ async def write_sql(ctx: RunContext, question: str, schema: str, previous: list[
               "- Use only the tables and columns above, and filter with the exact stored values shown.\n"
               "- Dates are stored as 'YYYY-MM-DD' text. Use strftime('%m', col) or ranges for months.\n"
               "- Select the columns that identify each result as well as the measured value.\n"
+              "- Never rename a stored column. If no column holds what is asked, select the closest ones as they are.\n"
               "- Give every calculated column a clear alias. Use GROUP BY, ORDER BY and LIMIT for rankings.\n"
               "- Only join tables when the question needs both.")
     return (await ctx.llm_json(messages(prompt), SqlQuery, 250)).sql

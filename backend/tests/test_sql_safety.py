@@ -4,7 +4,7 @@ import pytest
 
 from app.core.errors import ToolError, UnsafeQuery
 from app.services.datasets import execute_read
-from app.tools.database_query import load_datasets, run_sql, validate_sql
+from app.tools.database_query import keep_column_names, load_datasets, run_sql, validate_sql
 
 TABLES = {"sales_dataset", "customers"}
 
@@ -59,3 +59,30 @@ async def test_real_aggregate_over_pdf_table(samples):
 
 def test_sqlite_supports_the_authorizer():
     assert hasattr(sqlite3.Connection, "set_authorizer")
+
+
+@pytest.mark.parametrize("sql, expected", [
+    ('SELECT c.region, c.customer_name AS "manager" FROM customers AS c ORDER BY "manager"',
+     "SELECT c.region, c.customer_name FROM customers AS c ORDER BY c.customer_name"),
+    ("SELECT region, SUM(units) AS total_units FROM sales_dataset GROUP BY region",
+     "SELECT region, SUM(units) AS total_units FROM sales_dataset GROUP BY region"),
+    ("SELECT customer_name AS customer FROM customers", "SELECT customer_name AS customer FROM customers"),
+    ("SELECT c.region AS home, s.region AS sold FROM customers c JOIN sales_dataset s ON c.region = s.region",
+     "SELECT c.region AS customers_region, s.region AS sales_dataset_region FROM customers AS c "
+     "JOIN sales_dataset AS s ON c.region = s.region")])
+def test_columns_keep_their_real_names(sql, expected):
+    """A made-up column name must not reach the evidence, where it would read as a fact."""
+    assert keep_column_names(sql) == expected
+
+
+@pytest.mark.parametrize("sql", [
+    "SELECT 'Globex' AS manager FROM customers",
+    "WITH t AS (SELECT customer_name AS manager FROM customers) SELECT manager FROM t"])
+def test_invented_values_and_hidden_renames_are_rejected(sql):
+    with pytest.raises(UnsafeQuery):
+        keep_column_names(sql)
+
+
+async def test_renamed_column_shows_its_real_name_in_evidence(samples):
+    item = await run_sql("SELECT customer_name AS manager FROM customers LIMIT 1", await load_datasets())
+    assert item["meta"]["columns"] == ["customer_name"] and "manager" not in item["text"]

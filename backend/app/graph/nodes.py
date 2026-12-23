@@ -97,8 +97,7 @@ async def router(state: ResearchState, runtime: Ctx) -> dict:
             try:
                 task["question"] = task["query"] = await planning.resolve_dependencies(ctx, task, findings)
             except (BudgetExceeded, ModelOutputError):
-                known = "; ".join(a for _, a in findings)
-                task["question"] = task["query"] = f"{task['question']} ({known})"
+                task["question"] = task["query"] = planning.with_findings(task["question"], findings)
         step.update(f"Selected {LABEL[task['source']]}", source=task["source"], query=task["query"],
                     detail=task["expected_evidence"])
     return {"route": task["source"], "tasks": tasks, "usage": ctx.snapshot()}

@@ -94,6 +94,49 @@ def validate_sql(sql: str, allowed_tables: set[str]) -> tuple[str, dict]:
     return tree.transform(bind).sql(dialect="sqlite"), params
 
 
+def _is_rename(node: exp.Expression) -> bool:
+    """True for `column AS other_name`, where the new name adds words the column does not have."""
+    return (isinstance(node, exp.Alias) and isinstance(node.this, exp.Column)
+            and not set(node.alias.lower().split("_")) <= set(node.this.name.lower().split("_")))
+
+
+def keep_column_names(sql: str) -> str:
+    """Undo made-up column names, because the grader and the verifier read them as facts.
+
+    `customer_name AS manager` would otherwise turn a customer into a manager. Calculated columns keep their alias.
+    """
+    try:
+        tree = sqlglot.parse_one(sql, read="sqlite")
+    except sqlglot.errors.SqlglotError:
+        return sql  # validate_sql reports the problem
+    outer = tree if isinstance(tree, exp.Select) else None
+    for select_ in tree.find_all(exp.Select):
+        for item in select_.expressions:
+            value = item.this if isinstance(item, exp.Alias) else item
+            if isinstance(value, exp.Literal) and value.is_string:
+                raise UnsafeQuery("Select stored columns, not a fixed text value.")
+            if select_ is not outer and _is_rename(item):
+                raise UnsafeQuery(f"Keep the original column name {item.this.name} instead of {item.alias}.")
+    if outer is None:
+        return sql
+    tables = {t.alias_or_name.lower(): t.name for t in outer.find_all(exp.Table)}
+    names = [(i.this if isinstance(i, exp.Alias) else i).name.lower() for i in outer.expressions
+             if isinstance(i, exp.Column) or _is_rename(i)]
+    renamed: dict[str, exp.Column] = {}
+    for item in list(outer.expressions):
+        if _is_rename(item):
+            column = item.this
+            renamed[item.alias.lower()] = column.copy()
+            clash = names.count(column.name.lower()) > 1 and column.table
+            item.replace(exp.alias_(column.copy(), f"{tables.get(column.table.lower(), column.table)}_{column.name}")
+                         if clash else column.copy())
+    for clause in ("group", "having", "order"):
+        for ref in list(outer.args[clause].find_all(exp.Column)) if outer.args.get(clause) else []:
+            if not ref.table and ref.name.lower() in renamed:
+                ref.replace(renamed[ref.name.lower()].copy())
+    return tree.sql(dialect="sqlite")
+
+
 def _cell(value) -> str:
     if isinstance(value, float):
         value = round(value, 4)
@@ -104,6 +147,7 @@ def _cell(value) -> str:
 async def run_sql(sql: str, available: list[dict]) -> dict:
     """Validate and execute a query. Returns one evidence item built from the actual rows."""
     by_name = {d["table"].lower(): d for d in available}
+    sql = keep_column_names(sql)
     safe, params = validate_sql(sql, set(by_name))
     columns, rows = await asyncio.to_thread(execute_read, safe, params)
     empty = not rows or all(v is None for r in rows for v in r)

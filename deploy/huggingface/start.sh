@@ -7,6 +7,9 @@ set -euo pipefail
 export ALLOWED_HOSTS="${ALLOWED_HOSTS:-*}"
 if [ -n "${SPACE_HOST:-}" ]; then export CORS_ORIGINS="https://${SPACE_HOST}"; fi
 
+# The container sees every core of the host but may use only CPU_CORES. More threads than that are much slower.
+if [ -n "${CPU_CORES:-}" ]; then export LLM_NUM_THREAD="${LLM_NUM_THREAD:-${CPU_CORES%%.*}}"; fi
+
 ollama serve &
 uvicorn app.main:app --host 0.0.0.0 --port 7860 --workers 1 &
 

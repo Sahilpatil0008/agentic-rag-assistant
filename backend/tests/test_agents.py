@@ -4,7 +4,7 @@ import pytest
 
 from app.agents import writer
 from app.agents.grader import grade
-from app.agents.planner import SubQuestion, decompose
+from app.agents.planner import SubQuestion, decompose, resolve_dependencies
 from app.agents.prompts import evidence_block
 from app.core.errors import BudgetExceeded, ModelOutputError, ModelUnavailable
 from app.services.llm import OllamaClient
@@ -37,6 +37,14 @@ def test_decompose_dedupes_limits_and_repairs_dependencies():
 
 def test_empty_plan_falls_back_to_the_question():
     assert [t["question"] for t in decompose("the question", [], 5, ["web"])] == ["the question"]
+
+
+async def test_earlier_answer_is_added_when_the_model_leaves_it_out(ctx, llm):
+    task = {"question": "Who manages the region that sold the most units?"}
+    findings = [("Which region sold the most units?", "South")]
+    assert "South" in await resolve_dependencies(ctx(), task, findings)
+    llm.on["ResolvedQuestion"] = lambda p: {"question": "Who manages the South region?"}
+    assert await resolve_dependencies(ctx(), task, findings) == "Who manages the South region?"
 
 
 # ----- grading -----
