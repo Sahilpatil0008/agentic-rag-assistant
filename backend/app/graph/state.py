@@ -1,35 +1,23 @@
-"""Typed LangGraph state schema for the agentic research workflow."""
-from typing import TypedDict, Optional
+"""Typed state for the research graph. Plain JSON types only, so every step can be checkpointed."""
+from typing import TypedDict
 
 
 class ResearchState(TypedDict, total=False):
-    question: str
-    sources: list[str]
-    max_sub_questions: int
-    # Planning
+    question: str           # as asked
+    standalone: str         # with follow-up references resolved
+    history: list[dict]     # earlier messages in the session
+    catalog: dict           # enabled source -> what it contains
+    preview: list[dict]     # closest passages, shown to the classifier and planner
+    document_ids: list[str] | None
+    datasets: list[str] | None
     plan: dict
-    is_multi_hop: bool
-    tasks: list[dict]
-    current_task: int
-    # Retrieval
-    evidence: list[dict]
-    task_evidence: dict  # task_idx -> list of evidence ids
-    retries: dict  # task_idx -> retry count
-    retrieval_ops: int
-    tool_calls: int
-    # Grading
-    last_grade: dict
-    # Budget / metrics
-    input_tokens: int
-    output_tokens: int
-    cost_usd: float
-    llm_calls: int
-    start_time: float
-    # Output
+    tasks: list[dict]       # see planner.new_task
+    current: int
+    route: str              # chosen by the last node, read by conditional edges
+    stopped: str            # reason research ended early
+    evidence: list[dict]    # numbered evidence used in the answer
+    rejected: list[dict]    # retrieved but not used
     answer: str
     verification: dict
-    status: str  # running/completed/insufficient/failed
-    trace: list[dict]
-    llm_mode: str
-    run_id: str
-    session_id: str
+    status: str
+    usage: dict

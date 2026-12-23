@@ -1,32 +1,13 @@
-import { defineConfig } from "vite";
-import react from "@vitejs/plugin-react";
 import tailwindcss from "@tailwindcss/vite";
+import react from "@vitejs/plugin-react";
+import { defineConfig } from "vite";
 
-// Dev server binds 0.0.0.0 so the sandbox preview can reach it.
-// Browser calls go to relative /api/* and are proxied to the FastAPI backend —
-// no localhost URLs ever appear in browser-facing code.
+// The browser only ever calls /api/*. In development Vite forwards that to the backend, in Docker nginx does.
+const proxy = { "/api": { target: process.env.BACKEND_URL || "http://127.0.0.1:8000", changeOrigin: true } };
+
 export default defineConfig({
   plugins: [react(), tailwindcss()],
-  server: {
-    host: "0.0.0.0",
-    port: 5173,
-    allowedHosts: true,
-    proxy: {
-      "/api": {
-        target: process.env.BACKEND_URL || "http://localhost:8000",
-        changeOrigin: true,
-      },
-    },
-  },
-  preview: {
-    host: "0.0.0.0",
-    port: 5173,
-    allowedHosts: true,
-    proxy: {
-      "/api": {
-        target: process.env.BACKEND_URL || "http://localhost:8000",
-        changeOrigin: true,
-      },
-    },
-  },
+  server: { port: 5173, proxy },
+  preview: { port: 5173, proxy },
+  build: { chunkSizeWarningLimit: 900 },
 });

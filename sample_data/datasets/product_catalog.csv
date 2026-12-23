@@ -1,0 +1,23 @@
+product,category,supplier,unit_price,warranty_months
+Laptop,Electronics,Helix Computing,899.00,24
+Smartphone,Electronics,Helix Computing,649.00,24
+Tablet,Electronics,Helix Computing,429.00,24
+Monitor,Electronics,Brightline Displays,239.00,36
+Keyboard,Electronics,Brightline Displays,59.00,12
+Mouse,Electronics,Brightline Displays,29.00,12
+Headphones,Electronics,Sonora Audio,119.00,12
+Smartwatch,Electronics,Sonora Audio,199.00,12
+Camera,Electronics,Sonora Audio,549.00,24
+Office Chair,Furniture,Norvik Interiors,189.00,60
+Desk,Furniture,Norvik Interiors,329.00,60
+Bookshelf,Furniture,Norvik Interiors,149.00,60
+Dining Table,Furniture,Oakridge Workshop,499.00,60
+Sofa,Furniture,Oakridge Workshop,799.00,60
+Wardrobe,Furniture,Oakridge Workshop,619.00,60
+Notebook,Stationery,Paperline Goods,4.50,0
+Pen Set,Stationery,Paperline Goods,12.00,0
+Printer Paper,Stationery,Paperline Goods,7.25,0
+Marker Pack,Stationery,Paperline Goods,9.50,0
+A4 Paper,Stationery,Paperline Goods,6.75,0
+Stapler,Stationery,Paperline Goods,11.00,0
+Highlighter,Stationery,Paperline Goods,3.25,0

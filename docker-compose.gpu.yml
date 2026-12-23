@@ -1,0 +1,8 @@
+# Gives Ollama an NVIDIA GPU. Needs the NVIDIA Container Toolkit on the host.
+services:
+  ollama:
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - { driver: nvidia, count: all, capabilities: [gpu] }

@@ -1,203 +1,149 @@
-"""Research API: POST /research, GET run/trace, SSE stream, history."""
-import asyncio
+"""Research runs: start, inspect, stream, stop, resume, export, delete."""
 import json
-import time
-import uuid
-from fastapi import APIRouter, Depends, HTTPException
-from fastapi.responses import StreamingResponse
-from sqlalchemy.orm import Session
-from app.database.session import get_db
-from app.database.models import ResearchRun, ResearchSession, ResearchMessage, Evidence, ToolExecution, UsageMetrics
-from app.schemas.schemas import ResearchRequest, ResearchResponse
-from app.graph.workflow import run_research, build_workflow, make_initial_state
-from app.core.config import settings
-from app.core.logging_config import get_logger
+from collections.abc import AsyncIterator
 
-logger = get_logger(__name__)
+from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi.responses import PlainTextResponse, StreamingResponse
+from sqlalchemy import delete, select
+from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import selectinload
+
+from app.core.config import settings
+from app.core.ratelimit import rate_limit
+from app.database.models import ResearchRun, ResearchSession, TraceStep
+from app.database.session import get_db
+from app.schemas.schemas import ResearchRequest, RunCreated, RunDetail, RunSummary, SessionRun
+from app.services.llm import ollama
+from app.services.runs import ACTIVE, RESUMABLE, build_catalog, manager
+
 router = APIRouter(prefix="/api/research", tags=["research"])
 
 
-def _persist_run(db: Session, state: dict, question: str, session_id: str) -> ResearchRun:
-    run = ResearchRun(
-        id=state.get("run_id", str(uuid.uuid4())), session_id=session_id, question=question,
-        status=state.get("status", "completed"), answer=state.get("answer", ""),
-        answer_markdown=state.get("answer", ""),
-        confidence=state.get("verification", {}).get("evidence_coverage", 0.0),
-        coverage=state.get("verification", {}).get("evidence_coverage", 0.0),
-        model=settings.openai_model if state.get("llm_mode") == "openai" else "extractive-local",
-        llm_mode=state.get("llm_mode", "extractive"),
-        input_tokens=state.get("input_tokens", 0), output_tokens=state.get("output_tokens", 0),
-        total_tokens=state.get("input_tokens", 0) + state.get("output_tokens", 0),
-        estimated_cost_usd=state.get("cost_usd", 0.0),
-        tool_calls=state.get("tool_calls", 0),
-        retries=sum(state.get("retries", {}).values()),
-        duration_ms=int((time.time() - state.get("start_time", time.time())) * 1000),
-        trace_json=state.get("trace", []), plan_json=state.get("plan", {}),
-    )
-    db.add(run)
-    for ev in state.get("evidence", []):
-        db.add(Evidence(id=ev["id"], run_id=run.id, source_type=ev["source_type"],
-                        source_name=ev["source_name"], source_ref=ev["source_ref"],
-                        page_number=ev.get("page_number"), text=ev["text"][:4000],
-                        retrieval_score=ev.get("retrieval_score", 0.0)))
-    for step in state.get("trace", []):
-        if step.get("node") in ("document_retriever", "web_retriever", "database_retriever"):
-            db.add(ToolExecution(run_id=run.id, tool_name=step["node"],
-                                 query=step.get("detail", ""), status=step.get("status", "success"),
-                                 result_count=step.get("evidence_count", 0),
-                                 duration_ms=step.get("duration_ms", 0)))
-    db.add(UsageMetrics(run_id=run.id, model=run.model, input_tokens=run.input_tokens,
-                        output_tokens=run.output_tokens, cost_usd=run.estimated_cost_usd))
-    db.commit()
+def sse(events: AsyncIterator[dict]) -> StreamingResponse:
+    async def body():
+        async for event in events:
+            yield ": ping\n\n" if event["type"] == "ping" else f"data: {json.dumps(event, default=str)}\n\n"
+    return StreamingResponse(body(), media_type="text/event-stream",
+                             headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
+
+
+async def _get(db: AsyncSession, run_id: str, full: bool = False) -> ResearchRun:
+    query = select(ResearchRun).where(ResearchRun.id == run_id)
+    if full:
+        query = query.options(selectinload(ResearchRun.tasks), selectinload(ResearchRun.evidence),
+                              selectinload(ResearchRun.usage))
+    run = await db.scalar(query)
+    if run is None:
+        raise HTTPException(404, "Research run not found.")
     return run
 
 
-@router.post("", response_model=ResearchResponse)
-def post_research(req: ResearchRequest, db: Session = Depends(get_db)):
-    session_id = req.session_id or str(uuid.uuid4())
-    session = db.query(ResearchSession).filter(ResearchSession.id == session_id).first()
-    if not session:
-        session = ResearchSession(id=session_id, title=req.question[:80])
-        db.add(session)
-    db.add(ResearchMessage(session_id=session_id, role="user", content=req.question))
-    db.commit()
-    run_id = str(uuid.uuid4())
-    try:
-        state = run_research(req.question, req.sources, run_id, session_id, req.max_sub_questions)
-    except Exception as e:
-        logger.exception("Research failed")
-        raise HTTPException(500, f"Research failed: {e}")
-    state["run_id"] = run_id
-    run = _persist_run(db, state, req.question, session_id)
-    db.add(ResearchMessage(session_id=session_id, role="assistant", content=state.get("answer", "")))
-    db.commit()
-    citations = [{"id": e["id"], "source_type": e["source_type"], "source_name": e["source_name"],
-                  "source_ref": e["source_ref"], "page_number": e.get("page_number"),
-                  "snippet": e["text"][:300]} for e in state.get("evidence", [])]
-    return ResearchResponse(
-        run_id=run.id, session_id=session_id, status=run.status, answer=run.answer,
-        answer_markdown=run.answer_markdown, confidence=run.confidence, coverage=run.coverage,
-        citations=citations, trace=state.get("trace", []), plan=state.get("plan", {}),
-        metrics={"tokens": run.total_tokens, "cost_usd": run.estimated_cost_usd,
-                 "tool_calls": run.tool_calls, "retries": run.retries, "duration_ms": run.duration_ms},
-        llm_mode=run.llm_mode,
-    )
+async def _trace(db: AsyncSession, run_id: str) -> list[dict]:
+    return list(await db.scalars(select(TraceStep.payload).where(TraceStep.run_id == run_id)
+                                 .order_by(TraceStep.step)))
 
 
-@router.get("/{run_id}")
-def get_run(run_id: str, db: Session = Depends(get_db)):
-    run = db.query(ResearchRun).filter(ResearchRun.id == run_id).first()
-    if not run:
-        raise HTTPException(404, "Run not found")
-    ev = db.query(Evidence).filter(Evidence.run_id == run_id).all()
-    return {"run_id": run.id, "question": run.question, "status": run.status, "answer": run.answer,
-            "confidence": run.confidence, "coverage": run.coverage, "trace": run.trace_json,
-            "plan": run.plan_json, "evidence": [{"id": e.id, "source_type": e.source_type,
-            "source_name": e.source_name, "source_ref": e.source_ref, "page_number": e.page_number,
-            "text": e.text, "retrieval_score": e.retrieval_score} for e in ev],
-            "metrics": {"tokens": run.total_tokens, "cost_usd": run.estimated_cost_usd,
-                        "tool_calls": run.tool_calls, "retries": run.retries, "duration_ms": run.duration_ms}}
+@router.post("", response_model=RunCreated, status_code=202,
+             dependencies=[Depends(rate_limit("research", settings.rate_limit_research))])
+async def start_research(req: ResearchRequest):
+    """Start a run in the background. Follow it at `/api/research/{run_id}/stream`."""
+    await ollama.ensure_ready(req.options.model)
+    options = req.options.model_dump()
+    if req.system == "baseline":
+        options["sources"] = ["documents"]
+    if not await build_catalog(options):
+        raise HTTPException(409, "The selected sources are empty. Upload a document or turn on web search.")
+    run = await manager.create(req.question, req.system, options, req.session_id)
+    manager.launch(run.id)
+    return RunCreated(run_id=run.id, session_id=run.session_id, status=run.status)
+
+
+@router.get("", response_model=list[RunSummary])
+async def list_runs(db: AsyncSession = Depends(get_db), q: str = Query("", max_length=200),
+                    limit: int = Query(50, ge=1, le=200), offset: int = Query(0, ge=0)):
+    query = select(ResearchRun).where(ResearchRun.is_evaluation.is_(False))
+    if q.strip():
+        query = query.where(ResearchRun.question.icontains(q.strip(), autoescape=True))
+    return list(await db.scalars(query.order_by(ResearchRun.created_at.desc()).limit(limit).offset(offset)))
+
+
+@router.get("/{run_id}", response_model=RunDetail)
+async def get_run(run_id: str, db: AsyncSession = Depends(get_db)):
+    run = await _get(db, run_id, full=True)
+    siblings = await db.scalars(select(ResearchRun).where(ResearchRun.session_id == run.session_id)
+                                .order_by(ResearchRun.created_at))
+    out = RunDetail.model_validate(run)
+    out.trace = await _trace(db, run_id)
+    out.session_runs = [SessionRun(id=s.id, question=s.question, status=s.status) for s in siblings]
+    return out
 
 
 @router.get("/{run_id}/trace")
-def get_trace(run_id: str, db: Session = Depends(get_db)):
-    run = db.query(ResearchRun).filter(ResearchRun.id == run_id).first()
-    if not run:
-        raise HTTPException(404, "Run not found")
-    return {"run_id": run_id, "trace": run.trace_json, "plan": run.plan_json}
-
-
-@router.post("/stream")
-async def post_research_stream(req: ResearchRequest):
-    """Run research and stream REAL execution events live via SSE.
-
-    Each graph node completion emits its freshly appended trace step as soon as
-    the node finishes — the frontend renders the trace while the agent works.
-    """
-    session_id = req.session_id or str(uuid.uuid4())
-    run_id = str(uuid.uuid4())
-
-    def gen():
-        from app.database.session import SessionLocal
-        from app.graph.nodes import release_llm
-        workflow = build_workflow()
-        initial = make_initial_state(req.question, req.sources, run_id, session_id,
-                                     req.max_sub_questions)
-        t0 = time.time()
-        acc: dict = {}
-        try:
-            for update in workflow.stream(initial, stream_mode="updates"):
-                for node_name, partial in update.items():
-                    if not isinstance(partial, dict):
-                        continue
-                    acc.update(partial)
-                    steps = partial.get("trace") or []
-                    # Only forward real trace steps (nodes like `next_task` return
-                    # no trace — synthetic "running" events would linger in the UI).
-                    if steps:
-                        yield f"data: {json.dumps(steps[-1])}\n\n"
-            # Persist the completed run
-            db = SessionLocal()
-            try:
-                # create session record if needed
-                if not db.query(ResearchSession).filter(ResearchSession.id == session_id).first():
-                    db.add(ResearchSession(id=session_id, title=req.question[:80]))
-                    db.add(ResearchMessage(session_id=session_id, role="user", content=req.question))
-                    db.commit()
-                run = _persist_run(db, acc, req.question, session_id)
-                db.add(ResearchMessage(session_id=session_id, role="assistant",
-                                       content=acc.get("answer", "")))
-                db.commit()
-            finally:
-                db.close()
-            final_event = {
-                "type": "done",
-                "run_id": run_id,
-                "status": acc.get("status", "completed"),
-                "answer": acc.get("answer", ""),
-                "verification": acc.get("verification", {}),
-                "metrics": {"tokens": acc.get("input_tokens", 0) + acc.get("output_tokens", 0),
-                            "cost_usd": acc.get("cost_usd", 0.0),
-                            "tool_calls": acc.get("tool_calls", 0),
-                            "retries": sum(acc.get("retries", {}).values()),
-                            "duration_ms": int((time.time() - t0) * 1000)},
-                "evidence": [{k: e.get(k) for k in ("id", "source_type", "source_name",
-                                                    "source_ref", "page_number",
-                                                    "retrieval_score")}
-                             for e in acc.get("evidence", [])],
-                "plan": acc.get("plan", {}),
-            }
-            release_llm(run_id)
-            yield f"data: {json.dumps(final_event)}\n\n"
-        except Exception as e:
-            logger.exception("Streaming research failed")
-            yield f"data: {json.dumps({'type': 'error', 'detail': str(e)[:300]})}\n\n"
-
-    return StreamingResponse(gen(), media_type="text/event-stream",
-                             headers={"Cache-Control": "no-cache",
-                                      "X-Accel-Buffering": "no"})
+async def get_trace(run_id: str, db: AsyncSession = Depends(get_db)) -> dict:
+    run = await _get(db, run_id)
+    return {"run_id": run_id, "status": run.status, "plan": run.plan, "trace": await _trace(db, run_id)}
 
 
 @router.get("/{run_id}/stream")
-async def stream_run(run_id: str, db: Session = Depends(get_db)):
-    """SSE stream of the persisted trace (live events during execution are appended
-    to the same trace store; this endpoint replays them as server-sent events)."""
-    run = db.query(ResearchRun).filter(ResearchRun.id == run_id).first()
-    if not run:
-        raise HTTPException(404, "Run not found")
-
-    async def gen():
-        for step in run.trace_json or []:
-            yield f"data: {json.dumps(step)}\n\n"
-            await asyncio.sleep(0.05)
-        yield f"data: {json.dumps({'type': 'done', 'status': run.status})}\n\n"
-
-    return StreamingResponse(gen(), media_type="text/event-stream")
+async def stream_run(run_id: str, db: AsyncSession = Depends(get_db)):
+    """Server-Sent Events: `step`, `token`, then `done`. Reconnecting replays earlier steps first."""
+    await _get(db, run_id)
+    return sse(manager.stream(run_id))
 
 
-@router.get("")
-def list_runs(db: Session = Depends(get_db)):
-    runs = db.query(ResearchRun).order_by(ResearchRun.created_at.desc()).limit(50).all()
-    return [{"run_id": r.id, "question": r.question, "status": r.status,
-             "created_at": str(r.created_at), "tokens": r.total_tokens,
-             "cost_usd": r.estimated_cost_usd, "duration_ms": r.duration_ms} for r in runs]
+@router.post("/{run_id}/cancel", status_code=202)
+async def cancel_run(run_id: str, db: AsyncSession = Depends(get_db)) -> dict:
+    await _get(db, run_id)
+    if not await manager.cancel(run_id):
+        raise HTTPException(409, "This run is not in progress.")
+    return {"run_id": run_id, "status": "cancelled"}
+
+
+@router.post("/{run_id}/resume", response_model=RunCreated, status_code=202)
+async def resume_run(run_id: str, db: AsyncSession = Depends(get_db)):
+    """Continue an interrupted, cancelled or failed run from its last completed step."""
+    run = await _get(db, run_id)
+    if run.status not in RESUMABLE or run_id in manager.live:
+        raise HTTPException(409, "Only an interrupted, cancelled or failed run can be resumed.")
+    await ollama.ensure_ready(run.model)
+    await manager.resume(run_id)
+    return RunCreated(run_id=run_id, session_id=run.session_id, status="queued")
+
+
+@router.delete("/{run_id}", status_code=204)
+async def delete_run(run_id: str, db: AsyncSession = Depends(get_db)):
+    run = await _get(db, run_id)
+    if run.status in ACTIVE and run_id in manager.live:
+        raise HTTPException(409, "Stop this run before deleting it.")
+    session_id = run.session_id
+    await db.delete(run)
+    await db.flush()
+    if await db.scalar(select(ResearchRun.id).where(ResearchRun.session_id == session_id).limit(1)) is None:
+        await db.execute(delete(ResearchSession).where(ResearchSession.id == session_id))
+    await db.commit()
+    await manager.forget(run_id)
+
+
+@router.get("/{run_id}/export", response_class=PlainTextResponse)
+async def export_run(run_id: str, db: AsyncSession = Depends(get_db)):
+    """Download the answer, its sources and the full trace as Markdown."""
+    run = await _get(db, run_id, full=True)
+    v = run.verification
+    lines = [f"# {run.question}", "", run.answer or run.error or "No answer.", "", "## Sources", ""]
+    for e in run.evidence:
+        if e.cited:
+            page = f", page {e.page_number}" if e.page_number else ""
+            ref = f"`{e.source_ref}`" if e.source_type == "database" else e.source_ref
+            lines.append(f"{e.citation_number}. {e.source_name}{page} ({e.source_type}): {ref}")
+    lines += ["", "## Verification", "",
+              f"{v.get('claims_supported', 0)} of {v.get('claims_checked', 0)} claims supported by their cited source."]
+    lines += [f"- Removed: {r['text']} ({r['reason']})" for r in v.get("removed", [])]
+    lines += ["", "## Research trace", ""]
+    for s in await _trace(db, run_id):
+        grade = f", grade {s['grade']:.2f}" if s.get("grade") is not None else ""
+        lines.append(f"{s['step']}. **{s['node']}**: {s['action']} ({s['duration_ms']} ms{grade}). {s['detail']}")
+    if run.usage:
+        lines += ["", f"Model {run.model}, {run.usage.llm_calls} calls, "
+                      f"{run.usage.input_tokens + run.usage.output_tokens:,} tokens, {run.duration_ms / 1000:.1f} s."]
+    return PlainTextResponse("\n".join(lines), media_type="text/markdown",
+                             headers={"Content-Disposition": f'attachment; filename="research-{run_id[:8]}.md"'})

@@ -1,164 +1,240 @@
-"""Database models: users, documents, chunks, sessions, runs, tasks, evidence, tools, eval, usage."""
+"""Relational schema. Changes here need an Alembic migration."""
+import uuid
+from datetime import UTC, datetime
+
 from sqlalchemy import (
-    Column, Integer, String, Text, Float, Boolean, DateTime,
-    ForeignKey, JSON, Index,
+    JSON,
+    CheckConstraint,
+    DateTime,
+    Float,
+    ForeignKey,
+    Index,
+    Integer,
+    String,
+    Text,
+    UniqueConstraint,
 )
-from sqlalchemy.orm import relationship
-from sqlalchemy.sql import func
+from sqlalchemy.orm import Mapped, mapped_column, relationship
+
+from app.core.config import settings
 from app.database.session import Base
+from app.database.types import Embedding
+
+LOCAL_USER_ID = "local"
 
 
-class User(Base):
+def new_id() -> str:
+    return str(uuid.uuid4())
+
+
+def utcnow() -> datetime:
+    return datetime.now(UTC)
+
+
+class Timestamps:
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
+
+
+class User(Timestamps, Base):
     __tablename__ = "users"
-    id = Column(Integer, primary_key=True)
-    email = Column(String(255), unique=True, nullable=False, index=True)
-    name = Column(String(255), default="")
-    created_at = Column(DateTime, server_default=func.now())
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
+    name: Mapped[str] = mapped_column(String(255), unique=True)
 
 
-class Document(Base):
+class Document(Timestamps, Base):
     __tablename__ = "documents"
-    id = Column(String(36), primary_key=True)
-    filename = Column(String(512), nullable=False)
-    file_type = Column(String(32), nullable=False)
-    file_size = Column(Integer, default=0)
-    status = Column(String(32), default="pending")  # pending/indexed/failed
-    chunk_count = Column(Integer, default=0)
-    error = Column(Text, default="")
-    content_hash = Column(String(64), default="", index=True)
-    created_at = Column(DateTime, server_default=func.now())
-    updated_at = Column(DateTime, server_default=func.now(), onupdate=func.now())
-    chunks = relationship("DocumentChunk", back_populates="document", cascade="all, delete-orphan")
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
+    user_id: Mapped[str] = mapped_column(ForeignKey("users.id"), default=LOCAL_USER_ID, index=True)
+    filename: Mapped[str] = mapped_column(String(512))
+    file_type: Mapped[str] = mapped_column(String(16))
+    file_size: Mapped[int] = mapped_column(Integer)
+    content_hash: Mapped[str] = mapped_column(String(64))
+    status: Mapped[str] = mapped_column(String(16), default="pending", index=True)
+    stage: Mapped[str] = mapped_column(String(64), default="")
+    error: Mapped[str] = mapped_column(Text, default="")
+    page_count: Mapped[int | None] = mapped_column(Integer)
+    chunk_count: Mapped[int] = mapped_column(Integer, default=0)
+    meta: Mapped[dict] = mapped_column(JSON, default=dict)
+    chunks: Mapped[list["DocumentChunk"]] = relationship(cascade="all, delete-orphan", passive_deletes=True)
+    datasets: Mapped[list["Dataset"]] = relationship(cascade="all, delete-orphan", passive_deletes=True,
+                                                     lazy="selectin")
+    __table_args__ = (
+        UniqueConstraint("user_id", "content_hash", name="uq_document_content"),
+        CheckConstraint("status IN ('pending','indexing','indexed','failed')", name="ck_document_status"),
+    )
 
 
-class DocumentChunk(Base):
+class DocumentChunk(Timestamps, Base):
     __tablename__ = "document_chunks"
-    id = Column(Integer, primary_key=True, autoincrement=True)
-    document_id = Column(String(36), ForeignKey("documents.id"), nullable=False, index=True)
-    chunk_index = Column(Integer, default=0)
-    page_number = Column(Integer, nullable=True)
-    text = Column(Text, nullable=False)
-    embedding = Column(JSON, default=list)  # list[float] for SQLite; pgvector in Postgres mode
-    metadata_json = Column(JSON, default=dict)
-    document = relationship("Document", back_populates="chunks")
-    __table_args__ = (Index("ix_chunks_doc_idx", "document_id", "chunk_index"),)
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    document_id: Mapped[str] = mapped_column(ForeignKey("documents.id", ondelete="CASCADE"))
+    chunk_index: Mapped[int] = mapped_column(Integer)
+    page_number: Mapped[int | None] = mapped_column(Integer)
+    text: Mapped[str] = mapped_column(Text)
+    embedding = mapped_column(Embedding(settings.embedding_dim), nullable=False)
+    meta: Mapped[dict] = mapped_column(JSON, default=dict)
+    __table_args__ = (UniqueConstraint("document_id", "chunk_index", name="uq_chunk_position"),)
 
 
-class ResearchSession(Base):
+class Dataset(Timestamps, Base):
+    """A table extracted from an uploaded file, queryable through the read-only SQL tool."""
+    __tablename__ = "datasets"
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
+    document_id: Mapped[str] = mapped_column(ForeignKey("documents.id", ondelete="CASCADE"), index=True)
+    table_name: Mapped[str] = mapped_column(String(64), unique=True)
+    row_count: Mapped[int] = mapped_column(Integer)
+    columns: Mapped[list] = mapped_column(JSON, default=list)
+
+
+class ResearchSession(Timestamps, Base):
     __tablename__ = "research_sessions"
-    id = Column(String(36), primary_key=True)
-    title = Column(String(512), default="")
-    created_at = Column(DateTime, server_default=func.now())
-    messages = relationship("ResearchMessage", back_populates="session", cascade="all, delete-orphan")
-    runs = relationship("ResearchRun", back_populates="session", cascade="all, delete-orphan")
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
+    user_id: Mapped[str] = mapped_column(ForeignKey("users.id"), default=LOCAL_USER_ID, index=True)
+    title: Mapped[str] = mapped_column(String(512), default="")
 
 
-class ResearchMessage(Base):
+class ResearchMessage(Timestamps, Base):
     __tablename__ = "research_messages"
-    id = Column(Integer, primary_key=True, autoincrement=True)
-    session_id = Column(String(36), ForeignKey("research_sessions.id"), nullable=False, index=True)
-    role = Column(String(16), nullable=False)  # user/assistant
-    content = Column(Text, nullable=False)
-    created_at = Column(DateTime, server_default=func.now())
-    session = relationship("ResearchSession", back_populates="messages")
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    session_id: Mapped[str] = mapped_column(ForeignKey("research_sessions.id", ondelete="CASCADE"), index=True)
+    run_id: Mapped[str | None] = mapped_column(ForeignKey("research_runs.id", ondelete="CASCADE"), index=True)
+    role: Mapped[str] = mapped_column(String(16))
+    content: Mapped[str] = mapped_column(Text)
+    __table_args__ = (CheckConstraint("role IN ('user','assistant')", name="ck_message_role"),)
 
 
-class ResearchRun(Base):
+class ResearchRun(Timestamps, Base):
     __tablename__ = "research_runs"
-    id = Column(String(36), primary_key=True)
-    session_id = Column(String(36), ForeignKey("research_sessions.id"), nullable=True, index=True)
-    question = Column(Text, nullable=False)
-    status = Column(String(32), default="running")  # running/completed/failed/insufficient
-    answer = Column(Text, default="")
-    answer_markdown = Column(Text, default="")
-    confidence = Column(Float, default=0.0)
-    coverage = Column(Float, default=0.0)
-    model = Column(String(128), default="")
-    llm_mode = Column(String(32), default="extractive")  # openai/extractive
-    input_tokens = Column(Integer, default=0)
-    output_tokens = Column(Integer, default=0)
-    total_tokens = Column(Integer, default=0)
-    estimated_cost_usd = Column(Float, default=0.0)
-    tool_calls = Column(Integer, default=0)
-    retries = Column(Integer, default=0)
-    duration_ms = Column(Integer, default=0)
-    trace_json = Column(JSON, default=list)
-    plan_json = Column(JSON, default=dict)
-    created_at = Column(DateTime, server_default=func.now())
-    session = relationship("ResearchSession", back_populates="runs")
-    tasks = relationship("ResearchTask", back_populates="run", cascade="all, delete-orphan")
-    evidence = relationship("Evidence", back_populates="run", cascade="all, delete-orphan")
-    tool_executions = relationship("ToolExecution", back_populates="run", cascade="all, delete-orphan")
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
+    session_id: Mapped[str] = mapped_column(ForeignKey("research_sessions.id", ondelete="CASCADE"), index=True)
+    system: Mapped[str] = mapped_column(String(16), default="agentic")
+    question: Mapped[str] = mapped_column(Text)
+    options: Mapped[dict] = mapped_column(JSON, default=dict)
+    status: Mapped[str] = mapped_column(String(16), default="queued", index=True)
+    answer: Mapped[str] = mapped_column(Text, default="")
+    error: Mapped[str] = mapped_column(Text, default="")
+    model: Mapped[str] = mapped_column(String(128), default="")
+    plan: Mapped[dict] = mapped_column(JSON, default=dict)
+    verification: Mapped[dict] = mapped_column(JSON, default=dict)
+    tool_calls: Mapped[int] = mapped_column(Integer, default=0)
+    retries: Mapped[int] = mapped_column(Integer, default=0)
+    duration_ms: Mapped[int] = mapped_column(Integer, default=0)
+    is_evaluation: Mapped[bool] = mapped_column(default=False, index=True)
+    tasks: Mapped[list["ResearchTask"]] = relationship(cascade="all, delete-orphan", passive_deletes=True,
+                                                       order_by="ResearchTask.position")
+    evidence: Mapped[list["Evidence"]] = relationship(cascade="all, delete-orphan", passive_deletes=True,
+                                                      order_by="Evidence.citation_number")
+    usage: Mapped["UsageMetrics | None"] = relationship(cascade="all, delete-orphan", passive_deletes=True)
+    __table_args__ = (
+        CheckConstraint("system IN ('agentic','baseline')", name="ck_run_system"),
+        CheckConstraint("status IN ('queued','running','completed','partial','insufficient','failed',"
+                        "'cancelled','interrupted')", name="ck_run_status"),
+        Index("ix_runs_created", "created_at"),
+    )
 
 
-class ResearchTask(Base):
+class ResearchTask(Timestamps, Base):
     __tablename__ = "research_tasks"
-    id = Column(String(36), primary_key=True)
-    run_id = Column(String(36), ForeignKey("research_runs.id"), nullable=False, index=True)
-    sub_question = Column(Text, nullable=False)
-    source_preference = Column(String(32), default="auto")
-    status = Column(String(32), default="pending")
-    retry_count = Column(Integer, default=0)
-    evidence_score = Column(Float, default=0.0)
-    run = relationship("ResearchRun", back_populates="tasks")
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
+    run_id: Mapped[str] = mapped_column(ForeignKey("research_runs.id", ondelete="CASCADE"), index=True)
+    position: Mapped[int] = mapped_column(Integer)
+    question: Mapped[str] = mapped_column(Text)
+    expected_evidence: Mapped[str] = mapped_column(Text, default="")
+    source: Mapped[str] = mapped_column(String(16), default="")
+    depends_on: Mapped[list] = mapped_column(JSON, default=list)
+    status: Mapped[str] = mapped_column(String(16), default="pending")
+    retry_count: Mapped[int] = mapped_column(Integer, default=0)
+    grade: Mapped[dict] = mapped_column(JSON, default=dict)
 
 
-class Evidence(Base):
+class Evidence(Timestamps, Base):
     __tablename__ = "evidence"
-    id = Column(String(36), primary_key=True)
-    run_id = Column(String(36), ForeignKey("research_runs.id"), nullable=False, index=True)
-    task_id = Column(String(36), ForeignKey("research_tasks.id"), nullable=True)
-    source_type = Column(String(32), nullable=False)  # document/web/database
-    source_name = Column(String(512), default="")
-    source_ref = Column(String(1024), default="")  # URL or document id
-    page_number = Column(Integer, nullable=True)
-    text = Column(Text, nullable=False)
-    retrieval_score = Column(Float, default=0.0)
-    evidence_grade = Column(Float, default=0.0)
-    retrieved_at = Column(DateTime, server_default=func.now())
-    run = relationship("ResearchRun", back_populates="evidence")
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
+    run_id: Mapped[str] = mapped_column(ForeignKey("research_runs.id", ondelete="CASCADE"), index=True)
+    task_position: Mapped[int] = mapped_column(Integer, default=0)
+    citation_number: Mapped[int] = mapped_column(Integer)
+    source_type: Mapped[str] = mapped_column(String(16))
+    source_name: Mapped[str] = mapped_column(String(512))
+    source_ref: Mapped[str] = mapped_column(Text)
+    page_number: Mapped[int | None] = mapped_column(Integer)
+    text: Mapped[str] = mapped_column(Text)
+    retrieval_score: Mapped[float] = mapped_column(Float, default=0.0)
+    evidence_grade: Mapped[float] = mapped_column(Float, default=0.0)
+    cited: Mapped[bool] = mapped_column(default=False)
+    retrieved_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    meta: Mapped[dict] = mapped_column(JSON, default=dict)
+    __table_args__ = (
+        CheckConstraint("source_type IN ('document','web','database')", name="ck_evidence_source"),
+    )
 
 
-class ToolExecution(Base):
+class TraceStep(Base):
+    """One executed step, written the moment it finishes."""
+    __tablename__ = "trace_steps"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    run_id: Mapped[str] = mapped_column(ForeignKey("research_runs.id", ondelete="CASCADE"))
+    step: Mapped[int] = mapped_column(Integer)
+    node: Mapped[str] = mapped_column(String(32))
+    payload: Mapped[dict] = mapped_column(JSON)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    __table_args__ = (UniqueConstraint("run_id", "step", name="uq_trace_step"),)
+
+
+class ToolExecution(Timestamps, Base):
     __tablename__ = "tool_executions"
-    id = Column(Integer, primary_key=True, autoincrement=True)
-    run_id = Column(String(36), ForeignKey("research_runs.id"), nullable=False, index=True)
-    tool_name = Column(String(64), nullable=False)
-    query = Column(Text, default="")
-    status = Column(String(32), default="success")
-    result_count = Column(Integer, default=0)
-    duration_ms = Column(Integer, default=0)
-    error = Column(Text, default="")
-    created_at = Column(DateTime, server_default=func.now())
-    run = relationship("ResearchRun", back_populates="tool_executions")
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    run_id: Mapped[str] = mapped_column(ForeignKey("research_runs.id", ondelete="CASCADE"), index=True)
+    tool: Mapped[str] = mapped_column(String(32))
+    query: Mapped[str] = mapped_column(Text)
+    status: Mapped[str] = mapped_column(String(16))
+    result_count: Mapped[int] = mapped_column(Integer, default=0)
+    duration_ms: Mapped[int] = mapped_column(Integer, default=0)
+    error: Mapped[str] = mapped_column(Text, default="")
+    meta: Mapped[dict] = mapped_column(JSON, default=dict)
 
 
-class EvaluationResult(Base):
-    __tablename__ = "evaluation_results"
-    id = Column(Integer, primary_key=True, autoincrement=True)
-    question_id = Column(String(64), default="")
-    question = Column(Text, default="")
-    category = Column(String(32), default="")
-    system = Column(String(32), default="")  # agentic/baseline
-    answer = Column(Text, default="")
-    accuracy = Column(Float, default=0.0)
-    citation_precision = Column(Float, default=0.0)
-    citation_coverage = Column(Float, default=0.0)
-    retrieval_relevance = Column(Float, default=0.0)
-    latency_ms = Column(Integer, default=0)
-    tokens = Column(Integer, default=0)
-    cost_usd = Column(Float, default=0.0)
-    tool_calls = Column(Integer, default=0)
-    retries = Column(Integer, default=0)
-    created_at = Column(DateTime, server_default=func.now())
-
-
-class UsageMetrics(Base):
+class UsageMetrics(Timestamps, Base):
     __tablename__ = "usage_metrics"
-    id = Column(Integer, primary_key=True, autoincrement=True)
-    run_id = Column(String(36), default="", index=True)
-    model = Column(String(128), default="")
-    input_tokens = Column(Integer, default=0)
-    output_tokens = Column(Integer, default=0)
-    cost_usd = Column(Float, default=0.0)
-    created_at = Column(DateTime, server_default=func.now())
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    run_id: Mapped[str] = mapped_column(ForeignKey("research_runs.id", ondelete="CASCADE"), unique=True)
+    model: Mapped[str] = mapped_column(String(128))
+    llm_calls: Mapped[int] = mapped_column(Integer, default=0)
+    input_tokens: Mapped[int] = mapped_column(Integer, default=0)
+    output_tokens: Mapped[int] = mapped_column(Integer, default=0)
+    cost_usd: Mapped[float] = mapped_column(Float, default=0.0)
+
+
+class EvaluationRun(Timestamps, Base):
+    __tablename__ = "evaluation_runs"
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
+    status: Mapped[str] = mapped_column(String(16), default="running")
+    config: Mapped[dict] = mapped_column(JSON, default=dict)
+    total: Mapped[int] = mapped_column(Integer, default=0)
+    completed: Mapped[int] = mapped_column(Integer, default=0)
+    skipped: Mapped[list] = mapped_column(JSON, default=list)
+    error: Mapped[str] = mapped_column(Text, default="")
+
+
+class EvaluationResult(Timestamps, Base):
+    __tablename__ = "evaluation_results"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    evaluation_id: Mapped[str] = mapped_column(ForeignKey("evaluation_runs.id", ondelete="CASCADE"), index=True)
+    run_id: Mapped[str | None] = mapped_column(ForeignKey("research_runs.id", ondelete="SET NULL"))
+    question_id: Mapped[str] = mapped_column(String(64))
+    question: Mapped[str] = mapped_column(Text)
+    category: Mapped[str] = mapped_column(String(32), index=True)
+    system: Mapped[str] = mapped_column(String(16), index=True)
+    status: Mapped[str] = mapped_column(String(16), default="")
+    answer: Mapped[str] = mapped_column(Text, default="")
+    accuracy: Mapped[float] = mapped_column(Float)
+    citation_precision: Mapped[float | None] = mapped_column(Float)
+    citation_coverage: Mapped[float | None] = mapped_column(Float)
+    retrieval_relevance: Mapped[float | None] = mapped_column(Float)
+    steps: Mapped[int] = mapped_column(Integer, default=0)
+    latency_ms: Mapped[int] = mapped_column(Integer, default=0)
+    tokens: Mapped[int] = mapped_column(Integer, default=0)
+    cost_usd: Mapped[float] = mapped_column(Float, default=0.0)
+    tool_calls: Mapped[int] = mapped_column(Integer, default=0)
+    retries: Mapped[int] = mapped_column(Integer, default=0)
+    __table_args__ = (UniqueConstraint("evaluation_id", "question_id", "system", name="uq_eval_question"),)

@@ -1,32 +1,166 @@
-"""Web Search Tool: Tavily Search API integration.
+"""Web Search Tool. Needs no API key.
 
-Requires TAVILY_API_KEY. Without a key, raises a clear configuration error
-(no fake web results are ever returned).
+Providers, tried in order until one returns results:
+1. SearXNG, if SEARXNG_URL points at a self-hosted instance (recommended for regular use)
+2. DuckDuckGo's HTML results page (unofficial, may be rate limited)
+3. Wikipedia's public search API
+
+The top pages are then downloaded and reduced to the passages closest to the query.
 """
+import asyncio
+import ipaddress
+import re
+import socket
+from urllib.parse import parse_qs, urljoin, urlparse
+
+import httpx
+from bs4 import BeautifulSoup
+
 from app.core.config import settings
-from app.core.logging_config import get_logger
+from app.core.errors import ToolError
+from app.core.logging import get_logger
+from app.ingestion.chunk import chunk_text
+from app.retrieval.nlp import content_tokens
+from app.retrieval.reranker import reranker
+from app.retrieval.search import similarity_to_relevance, term_coverage
+from app.services.llm import ollama
 
 logger = get_logger(__name__)
+USER_AGENT = "Mozilla/5.0 (compatible; LocalResearchAssistant/1.0)"
+MAX_PAGE_BYTES = 2_000_000
+_transport: httpx.AsyncBaseTransport | None = None  # replaced in tests
 
 
-def web_search(query: str, max_results: int = 5) -> list[dict]:
-    if not settings.tavily_api_key:
-        raise RuntimeError(
-            "Tavily API key is not configured (set TAVILY_API_KEY). "
-            "Web search is unavailable; document and database sources remain active."
-        )
-    from tavily import TavilyClient
-    client = TavilyClient(api_key=settings.tavily_api_key)
-    resp = client.search(query=query, max_results=max_results, include_answer=False)
-    evidence = []
-    for r in resp.get("results", []):
-        evidence.append({
-            "source_type": "web",
-            "source_name": r.get("title", r.get("url", "")),
-            "source_ref": r.get("url", ""),
-            "page_number": None,
-            "text": r.get("content", "")[:2000],
-            "retrieval_score": round(float(r.get("score", 0.5)), 4),
-        })
-    logger.info(f"web_search: query='{query[:60]}' results={len(evidence)}")
-    return evidence
+def _client() -> httpx.AsyncClient:
+    return httpx.AsyncClient(timeout=settings.web_timeout_s, headers={"User-Agent": USER_AGENT},
+                             follow_redirects=False, transport=_transport)
+
+
+async def _searxng(client: httpx.AsyncClient, query: str) -> list[dict]:
+    res = await client.get(settings.searxng_url.rstrip("/") + "/search", params={"q": query, "format": "json"})
+    res.raise_for_status()
+    return [{"url": r["url"], "title": r.get("title", ""), "snippet": r.get("content", ""),
+             "published": r.get("publishedDate")} for r in res.json().get("results", [])]
+
+
+async def _duckduckgo(client: httpx.AsyncClient, query: str) -> list[dict]:
+    res = await client.post("https://html.duckduckgo.com/html/", data={"q": query})
+    if res.status_code != 200:
+        raise ToolError(f"DuckDuckGo answered {res.status_code}")
+    results = []
+    for item in BeautifulSoup(res.text, "html.parser").select("div.result:not(.result--ad)"):
+        link = item.select_one("a.result__a")
+        if not link:
+            continue
+        url = urljoin("https://duckduckgo.com", link.get("href", ""))
+        if "uddg=" in url:
+            url = parse_qs(urlparse(url).query)["uddg"][0]
+        snippet = item.select_one(".result__snippet")
+        results.append({"url": url, "title": link.get_text(" ", strip=True),
+                        "snippet": snippet.get_text(" ", strip=True) if snippet else "", "published": None})
+    return results
+
+
+async def _wikipedia(client: httpx.AsyncClient, query: str) -> list[dict]:
+    res = await client.get("https://en.wikipedia.org/w/api.php", params={
+        "action": "query", "list": "search", "srsearch": " ".join(content_tokens(query)) or query,
+        "srlimit": settings.web_max_results, "format": "json"})
+    res.raise_for_status()
+    return [{"url": "https://en.wikipedia.org/wiki/" + r["title"].replace(" ", "_"),
+             "title": f"{r['title']} (Wikipedia)", "published": r.get("timestamp"),
+             "snippet": BeautifulSoup(r.get("snippet", ""), "html.parser").get_text()}
+            for r in res.json().get("query", {}).get("search", [])]
+
+
+async def _is_public(url: str) -> bool:
+    """Block requests to private, loopback and link-local addresses (SSRF)."""
+    parts = urlparse(url)
+    if parts.scheme not in ("http", "https") or not parts.hostname or parts.port not in (None, 80, 443):
+        return False
+    if _transport is not None:
+        return parts.hostname not in ("localhost", "127.0.0.1", "169.254.169.254")
+    try:
+        infos = await asyncio.get_running_loop().getaddrinfo(parts.hostname, None, type=socket.SOCK_STREAM)
+    except OSError:
+        return False
+    return all(ipaddress.ip_address(i[4][0]).is_global for i in infos)
+
+
+async def _read_page(client: httpx.AsyncClient, url: str) -> tuple[str, str | None]:
+    """Download a page (size-capped, redirects re-checked) and return its main text and publication date."""
+    import trafilatura
+    for _ in range(4):
+        if not await _is_public(url):
+            return "", None
+        async with client.stream("GET", url) as res:
+            if res.is_redirect:
+                url = urljoin(url, res.headers.get("location", ""))
+                continue
+            if res.status_code != 200 or "html" not in res.headers.get("content-type", ""):
+                return "", None
+            body = b""
+            async for part in res.aiter_bytes():
+                body += part
+                if len(body) > MAX_PAGE_BYTES:
+                    break
+        html = body.decode(res.encoding or "utf-8", errors="replace")
+        text = await asyncio.to_thread(trafilatura.extract, html, include_comments=False, include_tables=True)
+        meta = await asyncio.to_thread(trafilatura.extract_metadata, html)
+        return text or "", getattr(meta, "date", None)
+    return "", None
+
+
+async def _enrich(client: httpx.AsyncClient, item: dict) -> dict:
+    try:
+        text, date = await _read_page(client, item["url"])
+    except (httpx.HTTPError, ValueError, LookupError) as exc:
+        logger.info("page skipped", extra={"url": item["url"], "error": type(exc).__name__})
+        text, date = "", None
+    return item | {"passages": chunk_text(text[:30_000], 900, 0)[:25] or [item["snippet"]],
+                   "published": item["published"] or date}
+
+
+async def web_search(query: str, top_k: int) -> tuple[list[dict], str]:
+    """Return (evidence items, provider name). Raises ToolError if every provider fails."""
+    providers = [("Wikipedia", _wikipedia)]
+    providers.insert(0, ("DuckDuckGo", _duckduckgo))
+    if settings.searxng_url:
+        providers.insert(0, ("SearXNG", _searxng))
+    failures: list[str] = []
+    async with _client() as client:
+        for name, search in providers:
+            try:
+                results = [r for r in await search(client, query) if r["url"].startswith("http")]
+            except (httpx.HTTPError, ToolError, ValueError, KeyError) as exc:
+                failures.append(f"{name}: {type(exc).__name__} {str(exc)[:80]}".strip())
+                continue
+            if results:
+                break
+        else:
+            if len(failures) == len(providers):
+                raise ToolError("Web search is unreachable. " + "; ".join(failures))
+            return [], "none"
+        pages = await asyncio.gather(*(_enrich(client, r) for r in results[:settings.web_max_results]))
+    passages = [(p, text) for p in pages for text in p["passages"] if len(text) > 40]
+    if not passages:
+        return [], name
+    qv = (await ollama.embed([query], query=True))[0]
+    sims = (await ollama.embed([t for _, t in passages])) @ qv
+    terms = content_tokens(query)
+    blended = [0.65 * similarity_to_relevance(float(s)) + 0.35 * term_coverage(terms, t)
+               for s, (_, t) in zip(sims, passages, strict=True)]
+    order = sorted(range(len(passages)), key=lambda i: -blended[i])[:12]
+    rerank = await reranker.score(query, [passages[i][1] for i in order])
+    scored = [(max(rerank[j], 0.8 * blended[i]) if rerank else blended[i], i) for j, i in enumerate(order)]
+    evidence, per_url = [], {}
+    for score, i in sorted(scored, reverse=True):
+        page, text = passages[i]
+        if per_url.get(page["url"], 0) >= 2:
+            continue
+        per_url[page["url"]] = per_url.get(page["url"], 0) + 1
+        evidence.append({"source_type": "web", "source_name": re.sub(r"\s+", " ", page["title"])[:200] or page["url"],
+                         "source_ref": page["url"], "page_number": None, "text": text,
+                         "retrieval_score": round(score, 4),
+                         "meta": {"provider": name, "published": page["published"], "snippet": page["snippet"][:300],
+                                  "domain": urlparse(page["url"]).hostname}})
+    return evidence[:top_k], name

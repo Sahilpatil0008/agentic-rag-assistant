@@ -1,27 +1,24 @@
-# Environment
+# Local settings and data
 .env
-.venv/
-venv/
-__pycache__/
-*.pyc
-.pytest_cache/
-
-# Databases (local runtime state)
+backend/data/
 *.db
 *.db-journal
 *.db-wal
 *.db-shm
-backend/data/
 
-# Node / frontend
+# Python
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+.ruff_cache/
+
+# Web app
 node_modules/
 frontend/dist/
-*.local
+*.tsbuildinfo
 
-# Uploads
-backend/uploads/
-
-# OS / editor
+# OS and editor
 .DS_Store
 .idea/
 .vscode/

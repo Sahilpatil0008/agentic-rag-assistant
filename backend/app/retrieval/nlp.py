@@ -88,7 +88,7 @@ class Vocabulary:
             self._buckets.setdefault(w[0], []).append(w)
 
     @classmethod
-    def from_texts(cls, texts) -> "Vocabulary":
+    def from_texts(cls, texts) -> Vocabulary:
         return cls([content_tokens(t or "") for t in texts])
 
     def correct(self, token: str) -> str:

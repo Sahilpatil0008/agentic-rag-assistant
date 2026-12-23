@@ -1,75 +1,70 @@
 # Architecture
 
-## Overview
-
-The Agentic RAG Research Assistant is a multi-agent research system: a LangGraph
-state machine plans a research question, decomposes it into sub-questions, routes
-each sub-question to the best retrieval tool, grades the evidence, retries weak
-retrievals with rewritten queries, aggregates evidence, generates a grounded
-answer, and verifies every citation before returning the result.
-
-```
-┌──────────────┐   SSE trace    ┌─────────────────────┐
-│  React SPA   │ ◄────────────► │      FastAPI         │
-│ (Vite/TS/TW) │   REST + SSE   │  /api/research …     │
-└──────────────┘                └──────────┬──────────┘
-                                           │
-                    ┌──────────────────────▼──────────────────────┐
-                    │           LangGraph workflow                │
-                    │ classifier → planner → decomposer → router  │
-                    │   → retrievers → grader ⇄ rewriter          │
-                    │   → aggregator → generator → verifier       │
-                    └───────┬───────────────┬──────────────┬──────┘
-                            │               │              │
-                   ┌────────▼───┐   ┌───────▼──────┐  ┌────▼─────────┐
-                   │ Documents  │   │ Tavily Web   │  │ Structured   │
-                   │ hybrid     │   │ search API   │  │ SQL (read-    │
-                   │ retrieval  │   │              │  │ only, safe)  │
-                   └────────┬───┘   └──────────────┘  └────┬─────────┘
-                            │                              │
-                    ┌───────▼──────────────────────────────▼──────┐
-                    │  SQLAlchemy (SQLite default / Postgres)      │
-                    │  documents · chunks · runs · evidence ·      │
-                    │  tool executions · evaluation · usage        │
-                    └─────────────────────────────────────────────┘
+```mermaid
+flowchart LR
+  UI[React app] -- REST and SSE --> API[FastAPI]
+  API --> RM[Run manager]
+  RM --> G[LangGraph workflow]
+  G --> DS[Document search]
+  G --> DB[Database query]
+  G --> WS[Web search]
+  G -- chat, embeddings --> O[(Ollama, local models)]
+  DS --> P[(PostgreSQL + pgvector or SQLite)]
+  DB --> D[(datasets.db, read-only)]
+  WS --> I[SearXNG, DuckDuckGo or Wikipedia]
+  RM --> P
+  RM --> C[(checkpoints.db)]
 ```
 
-## Key decisions
+## Decisions
 
-| Decision | Rationale |
-|---|---|
-| **LangGraph StateGraph with a typed `ResearchState`** | Branching, retry loops and per-node trace steps are first-class; every node returns a partial state update including its trace step. |
-| **SQLite by default, Postgres-ready `DATABASE_URL`** | Runs locally with zero setup; swap one env var for Postgres in production. Alembic migrations own the schema. |
-| **OpenAI when `OPENAI_API_KEY` is set; deterministic extractive engine otherwise** | The extractive path is *not* a fake LLM: answers are composed strictly from retrieved sentences with real citation IDs. The OpenAI path is used whenever a key exists. |
-| **Tavily integration is real and fails loudly** | Without `TAVILY_API_KEY` the web retriever records an explicit configuration error in the trace — never fabricated web results. |
-| **Evidence grading is lexical + gating offline, LLM-graded when configured** | Irrelevant evidence can never pass on length alone (relevance gate). LLM scores are never treated as proof — the verifier re-checks citations against real evidence IDs. |
-| **Per-run LLM client registry** | LangGraph does not persist in-place state mutations, so token/cost counters live in a registry keyed by `run_id`. |
-| **Hard budgets checked in the grader** | When retrieval ops / cost / LLM-call / timeout limits are hit, a `Budget limit reached` trace step is recorded and the graph routes to aggregation with the evidence gathered so far. |
-| **SSE from graph stream** | `POST /api/research/stream` runs `workflow.stream(stream_mode="updates")` and forwards each node's newest trace step the moment it completes — the UI trace is live, not polled or replayed. |
+**Local models only.** One small instruct model does all language work and one embedding model does retrieval. A 4B model
+is slow on a CPU and less reliable than a hosted one, and the design works around both:
 
-## Module map (`backend/app`)
+- Few, short calls. Routing between nodes, budgets, dependency handling, citation numbering and most checks are code.
+- Every structured reply is constrained to a JSON schema during decoding, then validated again with Pydantic.
+- Schema fields are named so that alphabetical order is reasoning order, because Ollama emits keys alphabetically.
+  `analysis` comes before `multi_hop`, and `found` before `sufficient`.
+- Evidence is placed first in the prompt and rendered identically for grading, writing and verifying, so Ollama can
+  reuse its cached prompt state.
 
-- `api/` — FastAPI routers: research (+SSE), documents, evaluation/analytics.
-- `agents/` — planner, decomposer, grader, synthesizer/verifier (pure logic).
-- `graph/` — `state.py` (typed state), `nodes.py` (14 nodes), `edges.py`
-  (conditional routing), `workflow.py` (assembly + entry points).
-- `tools/` — document search (hybrid vector+keyword), Tavily web search,
-  safe SQL database query (SELECT-only, allowlisted tables, 50-row cap).
-- `retrieval/` — hybrid retrieval with reranking over stored chunks.
-- `ingestion/` — validation, extraction (PDF/DOCX/TXT/CSV), cleaning,
-  page-preserving chunking, content hashing (duplicate detection).
-- `evaluation/` — single-pass baseline RAG + evaluation harness.
-- `database/` — SQLAlchemy models and session management.
-- `services/` — OpenAI client with token/cost tracking; embeddings.
-- `core/` — settings (env-driven limits) and structured logging.
+**One process.** The API also serves the built web app. Live runs, their streams and the rate limiter are held in
+memory, so run exactly one worker. Runs execute one at a time by default (`MAX_CONCURRENT_RUNS`), because parallel
+generation on one CPU or GPU only slows each run.
 
-## Trust & security model
+**Two databases.** Application data uses PostgreSQL + pgvector (HNSW and full-text indexes) or SQLite (exact in-memory
+vector search and BM25). Tables from uploaded files always go into a separate SQLite file. The research agent can only
+reach that file, and only read-only, so generated SQL can never touch application data.
 
-- Retrieved documents/web pages are **data, never instructions**; prompts wrap
-  them as untrusted evidence and the synthesizer may only cite real evidence IDs.
-- SQL tool: single statement, `SELECT` only, forbidden-operation regex,
-  table allowlist, row cap, parameterized execution.
-- Uploads: extension + size validation, content-hash dedup, extraction errors
-  surfaced as `failed` status (never silently ignored).
-- API keys stay in backend env; the browser only ever calls relative `/api/*`.
-- Rate limiting (slowapi), request validation (Pydantic v2), execution timeout.
+**Background runs.** `POST /api/research` returns at once. The stream endpoint replays stored steps and then follows
+live ones, so a page reload loses nothing. LangGraph checkpoints after every node, which is what makes resume work.
+
+## Retrieval
+
+1. Embed the query and take the 30 nearest passages.
+2. Take the 30 best keyword matches (BM25 with spelling correction on SQLite, full-text search on PostgreSQL).
+3. Fuse both rankings with reciprocal rank fusion.
+4. Rerank the top 20 with a local cross-encoder. If it is unavailable, use a blend of similarity and term coverage.
+
+## Security
+
+| Risk | Control |
+| --- | --- |
+| Prompt injection in files or pages | Evidence is tag-fenced, tags inside it are stripped, and the system prompt marks it as data. Only code chooses tools, and claims are checked against evidence. |
+| Destructive or snooping SQL | AST allow-list (one `SELECT`, known tables), bound string literals, read-only file mode, SQLite authorizer, 5 s limit, 50-row cap |
+| Requests to internal services through web search | Only public addresses on ports 80 and 443, re-checked on every redirect, 2 MB cap per page |
+| Malicious uploads | Extension and signature checks, size, page and unpacked-size limits; macros and scripts are never run |
+| Other web sites driving the local API | Origin check on writes, host allow-list against DNS rebinding |
+| Runaway work | Limits on searches, model calls, tokens, time and cost, plus rate limits |
+
+Two limits to know about. The address check and the download resolve DNS separately, so a hostile DNS server could in
+theory answer differently each time. And no prompt defence is perfect: the real protection is that the model has no tool
+that can change or send anything.
+
+## Accuracy safeguards, in order
+
+1. The classifier and planner see the passages closest to the question, so routing reflects what the files contain.
+2. The grader combines measured signals with a yes/no judgement and rejects weak evidence.
+3. The verifier names the evidence behind each claim. Code confirms that evidence exists and holds every figure.
+4. Claims that fail are removed. If that drops a whole sub-question, its best evidence sentence is quoted word for word.
+   If no claim survives, the answer is withheld and the related passages are shown.

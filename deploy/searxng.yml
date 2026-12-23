@@ -1,0 +1,7 @@
+# Private metasearch for the web tool. Only the app container can reach it, so the limiter is off.
+use_default_settings: true
+server:
+  secret_key: "internal-only-not-exposed"
+  limiter: false
+search:
+  formats: [html, json]

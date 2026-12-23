@@ -1,123 +1,54 @@
-import { useEffect, useState } from "react";
-import { RotateCcw, Search, ChevronRight } from "lucide-react";
+import { Search, Trash2 } from "lucide-react";
+import { useDeferredValue, useState } from "react";
+import { Link } from "react-router-dom";
+import { Badge, Button, Card, Dialog, Empty, Input, Notice, PageHeader } from "../components/ui";
+import { useAsync } from "../hooks/useAsync";
 import { api } from "../services/api";
-import type { RunDetail, RunListItem } from "../types";
-import TraceTimeline from "../components/TraceTimeline";
-import AnswerPanel from "../components/AnswerPanel";
+import type { RunSummary } from "../types";
+import { STATUS, duration, isActive, plural, when } from "../utils/format";
 
 export default function HistoryPage() {
-  const [runs, setRuns] = useState<RunListItem[]>([]);
-  const [selected, setSelected] = useState<RunDetail | null>(null);
   const [q, setQ] = useState("");
-  const [err, setErr] = useState("");
+  const query = useDeferredValue(q);
+  const [older, setOlder] = useState<RunSummary[]>([]);
+  const [target, setTarget] = useState<RunSummary | null>(null);
+  const { data, error, reload, setError } = useAsync(() => { setOlder([]); return api.runs(query); }, [query], (runs) => runs.some((r) => isActive(r.status)), 4000);
+  const runs = [...(data ?? []), ...older];
 
-  const load = () => {
-    api
-      .listRuns()
-      .then(setRuns)
-      .catch((e) => setErr(String(e.message || e)));
+  const remove = async () => {
+    if (!target) return;
+    try { await api.deleteRun(target.id); setTarget(null); reload(); } catch (e) { setTarget(null); setError((e as Error).message); }
   };
-  useEffect(load, []);
-
-  const open = (id: string) => {
-    api
-      .getRun(id)
-      .then(setSelected)
-      .catch((e) => setErr(String(e.message || e)));
-  };
-
-  const filtered = runs.filter((r) => r.question.toLowerCase().includes(q.toLowerCase()));
-
   return (
-    <div className="grid h-full grid-cols-1 gap-4 lg:grid-cols-[340px_1fr]">
-      <div className="flex h-full flex-col overflow-hidden rounded-xl border border-zinc-200 bg-white dark:border-zinc-800 dark:bg-zinc-900">
-        <div className="border-b border-zinc-200 p-3 dark:border-zinc-800">
-          <div className="flex items-center gap-2 rounded-md bg-zinc-100 px-2.5 py-1.5 dark:bg-zinc-800">
-            <Search size={13} className="text-zinc-400" />
-            <input
-              value={q}
-              onChange={(e) => setQ(e.target.value)}
-              placeholder="Filter research history…"
-              className="w-full bg-transparent text-xs outline-none placeholder:text-zinc-400"
-            />
-          </div>
-        </div>
-        <div className="flex-1 overflow-y-auto">
-          {filtered.length === 0 && (
-            <p className="p-4 text-xs text-zinc-400">No research runs yet.</p>
-          )}
-          {filtered.map((r) => (
-            <button
-              key={r.run_id}
-              onClick={() => open(r.run_id)}
-              className={`flex w-full items-start gap-2 border-b border-zinc-100 px-3 py-3 text-left transition hover:bg-zinc-50 dark:border-zinc-800/60 dark:hover:bg-zinc-800/40 ${
-                selected?.run_id === r.run_id ? "bg-sky-50 dark:bg-sky-950/40" : ""
-              }`}
-            >
-              <div className="min-w-0 flex-1">
-                <p className="truncate text-xs font-medium">{r.question}</p>
-                <p className="mt-1 text-[10px] text-zinc-400">
-                  {new Date(r.created_at).toLocaleString()} · {r.duration_ms} ms ·{" "}
-                  {r.tokens} tok · ${r.cost_usd.toFixed(4)}
-                </p>
-              </div>
-              <span
-                className={`mt-0.5 rounded px-1.5 py-0.5 text-[9px] font-bold ${
-                  r.status === "completed"
-                    ? "bg-emerald-100 text-emerald-700 dark:bg-emerald-950 dark:text-emerald-300"
-                    : "bg-amber-100 text-amber-700 dark:bg-amber-950 dark:text-amber-300"
-                }`}
-              >
-                {r.status.toUpperCase()}
-              </span>
-              <ChevronRight size={13} className="mt-1 shrink-0 text-zinc-300" />
-            </button>
+    <>
+      <PageHeader title="Research history">Each run keeps its answer, evidence and full trace.</PageHeader>
+      <div className="relative mb-4 max-w-md">
+        <Search size={16} className="absolute top-3 left-3 text-muted" aria-hidden />
+        <Input type="search" aria-label="Search questions" placeholder="Search questions" className="pl-9" value={q} onChange={(e) => setQ(e.target.value)} />
+      </div>
+      {error && <div className="mb-4"><Notice>{error}</Notice></div>}
+      <Card>
+        {data && !runs.length && <Empty title={q ? "No questions match that search" : "No research yet"} action={!q && <Link to="/" className="font-medium text-accent hover:underline">Ask your first question</Link>} />}
+        <ul className="divide-y">
+          {runs.map((r) => (
+            <li key={r.id} className="flex items-center gap-2 pr-3 hover:bg-raised">
+              <Link to={`/runs/${r.id}`} className="flex min-w-0 flex-1 flex-wrap items-center gap-x-4 gap-y-1 px-4 py-3.5">
+                <span className="min-w-0 flex-1 basis-64"><span className="block text-[0.9375rem] font-medium wrap-anywhere">{r.question}</span>
+                  <span className="text-xs text-muted">{when(r.created_at)}, {duration(r.duration_ms)}, {plural(r.tool_calls, "search").replace("searchs", "searches")}{r.retries > 0 && `, ${r.retries === 1 ? "1 retry" : `${r.retries} retries`}`}{r.system === "baseline" && ", baseline"}</span></span>
+                <Badge tone={STATUS[r.status].tone}>{STATUS[r.status].label}</Badge>
+              </Link>
+              <Button variant="ghost" size="icon" aria-label={`Delete: ${r.question}`} disabled={isActive(r.status)} onClick={() => setTarget(r)}><Trash2 size={15} /></Button>
+            </li>
           ))}
-        </div>
-      </div>
-
-      <div className="h-full overflow-y-auto pr-1">
-        {err && <p className="mb-3 text-xs text-red-500">{err}</p>}
-        {!selected && (
-          <div className="flex h-full items-center justify-center rounded-xl border border-dashed border-zinc-300 text-sm text-zinc-400 dark:border-zinc-700">
-            Select a run to inspect its trace and answer
-          </div>
-        )}
-        {selected && (
-          <div className="space-y-4">
-            <div className="rounded-xl border border-zinc-200 bg-white p-4 dark:border-zinc-800 dark:bg-zinc-900">
-              <div className="mb-2 flex items-center justify-between">
-                <h3 className="text-sm font-semibold">Question</h3>
-                <button
-                  onClick={() => window.scrollTo({ top: 0, behavior: "smooth" })}
-                  className="flex items-center gap-1 text-xs text-zinc-400 hover:text-zinc-600"
-                >
-                  <RotateCcw size={11} /> top
-                </button>
-              </div>
-              <p className="text-sm text-zinc-700 dark:text-zinc-300">{selected.question}</p>
-              <div className="mt-2 flex gap-4 text-[11px] text-zinc-400">
-                <span>{selected.trace.length} trace steps</span>
-                <span>{selected.metrics.tokens} tokens</span>
-                <span>{selected.metrics.tool_calls} tool calls</span>
-                <span>{selected.metrics.retries} retries</span>
-              </div>
-            </div>
-            <AnswerPanel
-              answer={selected.answer}
-              status={selected.status}
-              citations={selected.evidence || []}
-              question={selected.question}
-              trace={selected.trace}
-              metrics={selected.metrics}
-            />
-            <section>
-              <h3 className="mb-2 text-sm font-semibold">Execution Trace</h3>
-              <TraceTimeline trace={selected.trace} />
-            </section>
-          </div>
-        )}
-      </div>
-    </div>
+        </ul>
+      </Card>
+      {data && runs.length > 0 && runs.length % 50 === 0 && <div className="mt-4 text-center"><Button onClick={async () => setOlder([...older, ...(await api.runs(query, runs.length))])}>Load older research</Button></div>}
+      {target && (
+        <Dialog title="Delete this research?" onClose={() => setTarget(null)}>
+          <p className="text-sm">The answer, evidence and trace for "{target.question}" will be removed. This cannot be undone.</p>
+          <div className="mt-5 flex justify-end gap-2"><Button onClick={() => setTarget(null)}>Keep it</Button><Button variant="danger" onClick={remove}>Delete research</Button></div>
+        </Dialog>
+      )}
+    </>
   );
 }

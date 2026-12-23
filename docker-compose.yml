@@ -1,36 +1,76 @@
+# docker compose up --build          -> http://localhost:8000
+# Optional private web search:  docker compose --profile search up   (and set SEARXNG_URL, see .env.example)
+# NVIDIA GPU:  docker compose -f docker-compose.yml -f docker-compose.gpu.yml up
 services:
-  backend:
-    build: ./backend
+  app:
+    build: .
     ports:
-      - "8000:8000"
+      - "127.0.0.1:${PORT:-8000}:8000" # reachable from this computer only; there is no login
     environment:
-      DATABASE_URL: ${DATABASE_URL:-sqlite:///./data/agentic_rag.db}
-      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
-      OPENAI_MODEL: ${OPENAI_MODEL:-gpt-4o-mini}
-      TAVILY_API_KEY: ${TAVILY_API_KEY:-}
-      MAX_SUB_QUESTIONS: ${MAX_SUB_QUESTIONS:-5}
-      MAX_RETRIES_PER_SUBQ: ${MAX_RETRIES_PER_SUBQ:-2}
-      MAX_RETRIEVAL_OPS: ${MAX_RETRIEVAL_OPS:-15}
-      COST_BUDGET_USD: ${COST_BUDGET_USD:-1.0}
+      DATABASE_URL: postgresql+asyncpg://rag:${POSTGRES_PASSWORD:-rag-local}@db:5432/rag
+      OLLAMA_BASE_URL: http://ollama:11434
+      LLM_MODEL: ${LLM_MODEL:-qwen3:4b-instruct}
+      EMBEDDING_MODEL: ${EMBEDDING_MODEL:-nomic-embed-text}
+      EMBEDDING_DIM: ${EMBEDDING_DIM:-768}
+      ALLOWED_HOSTS: ${ALLOWED_HOSTS:-localhost,127.0.0.1}
+      SEARXNG_URL: ${SEARXNG_URL:-}
+      RERANKER_ENABLED: ${RERANKER_ENABLED:-true}
+      REQUEST_TIMEOUT_S: ${REQUEST_TIMEOUT_S:-900}
     volumes:
-      - rag-data:/app/data
-      - ./sample_data:/app/sample_data:ro
-      - ./evaluation:/app/evaluation:ro
-    healthcheck:
-      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/api/health')"]
-      interval: 15s
-      timeout: 5s
-      retries: 5
-
-  frontend:
-    build: ./frontend
-    ports:
-      - "5173:5173"
-    environment:
-      BACKEND_URL: http://backend:8000
+      - app-data:/data
     depends_on:
-      backend:
-        condition: service_healthy
+      db: { condition: service_healthy }
+      ollama: { condition: service_healthy }
+    restart: unless-stopped
+
+  db:
+    image: pgvector/pgvector:pg17
+    environment:
+      POSTGRES_USER: rag
+      POSTGRES_DB: rag
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-rag-local}
+    volumes:
+      - db-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U rag -d rag"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    restart: unless-stopped
+
+  ollama:
+    image: ollama/ollama:latest
+    environment:
+      OLLAMA_FLASH_ATTENTION: "1"
+      OLLAMA_NUM_PARALLEL: "1"
+    volumes:
+      - ollama-data:/root/.ollama
+    healthcheck:
+      test: ["CMD", "ollama", "list"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+    restart: unless-stopped
+
+  # Downloads the models once (about 2.8 GB), then exits.
+  models:
+    image: ollama/ollama:latest
+    environment:
+      OLLAMA_HOST: http://ollama:11434
+    entrypoint: ["/bin/sh", "-c"]
+    command: ["ollama pull ${EMBEDDING_MODEL:-nomic-embed-text} && ollama pull ${LLM_MODEL:-qwen3:4b-instruct}"]
+    depends_on:
+      ollama: { condition: service_healthy }
+    restart: "no"
+
+  searxng:
+    image: searxng/searxng:latest
+    profiles: ["search"]
+    volumes:
+      - ./deploy/searxng.yml:/etc/searxng/settings.yml:ro
+    restart: unless-stopped
 
 volumes:
-  rag-data:
+  app-data:
+  db-data:
+  ollama-data:

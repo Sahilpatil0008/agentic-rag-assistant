@@ -1,63 +1,135 @@
-"""Research Planner: classifies complexity and produces a structured research plan.
+"""Question classifier, research planner and query decomposer."""
+from typing import Literal
 
-Uses the LLM when configured; falls back to deterministic heuristics offline.
-"""
-import json
-import re
-from app.services.llm_service import LLMService
-from app.core.logging_config import get_logger
+from pydantic import BaseModel, Field, create_model
 
-logger = get_logger(__name__)
-
-MULTI_HOP_SIGNALS = [
-    " and ", " compare", " versus", " vs ", " difference", " both", " each",
-    " how does", " why does", " relationship", " impact of", " effects of",
-    " what are the causes", " steps to", " pros and cons", " advantages and",
-]
+from app.agents.prompts import clean_evidence, messages
+from app.ingestion.chunk import split_sentences
+from app.retrieval.nlp import content_tokens
+from app.retrieval.search import term_coverage
+from app.services.run_context import RunContext
 
 
-def heuristic_plan(question: str, max_sub: int = 5) -> dict:
-    q = question.lower()
-    is_multi = any(s in q for s in MULTI_HOP_SIGNALS) or len(question.split()) > 14
-    if not is_multi:
-        return {
-            "complexity": "simple", "is_multi_hop": False,
-            "sub_questions": [{"question": question, "source_preference": "auto",
-                               "expected_evidence": "directly relevant passages"}],
-            "rationale": "Single-fact question; direct retrieval is sufficient.",
-        }
-    # Split on conjunctions / punctuation into independent sub-questions
-    parts = re.split(r"\?\s*|\band\b|\bvs\b|\bversus\b", question, flags=re.I)
-    parts = [p.strip() for p in parts if len(p.strip()) > 8]
-    if len(parts) < 2:
-        parts = [question]
-    subs = []
-    for p in parts[:max_sub]:
-        subs.append({
-            "question": p if p.endswith("?") else p + "?",
-            "source_preference": "auto",
-            "expected_evidence": "evidence supporting this sub-question",
-        })
-    return {
-        "complexity": "multi-hop", "is_multi_hop": True,
-        "sub_questions": subs,
-        "rationale": "Question contains multiple information needs; decomposed for parallel retrieval.",
-    }
+class SubQuestion(BaseModel):
+    question: str
+    expected_evidence: str = ""
+    source: str
+    depends_on: list[int] = Field(default_factory=list)
 
 
-def plan_research(llm: LLMService, question: str, max_sub: int = 5) -> dict:
-    """Generate a research plan. LLM path when available, heuristic path otherwise."""
-    if llm.mode == "openai":
-        system = ("You are a research planner. Return ONLY JSON with keys: complexity "
-                  "('simple'|'multi-hop'), is_multi_hop (bool), sub_questions (list of "
-                  "{question, source_preference ('documents'|'web'|'database'|'auto'), "
-                  "expected_evidence}), rationale.")
-        user = f"Question: {question}\nMax sub-questions: {max_sub}"
-        try:
-            raw = llm.chat(system, user, max_tokens=800)
-            data = json.loads(re.search(r"\{.*\}", raw, re.S).group(0))
-            data["sub_questions"] = data.get("sub_questions", [])[:max_sub]
-            return data
-        except Exception as e:
-            logger.warning(f"LLM planning failed, using heuristics: {e}")
-    return heuristic_plan(question, max_sub)
+def _source_type(available: list[str]):
+    return Literal[tuple(available)]  # type: ignore[valid-type]
+
+
+def focus(text: str, question: str, limit: int = 220) -> str:
+    """The sentences of a passage that best match the question."""
+    terms = content_tokens(question)
+    sentences = split_sentences(clean_evidence(text, 2000))
+    best = sorted(range(len(sentences)), key=lambda i: -term_coverage(terms, sentences[i]))[:2]
+    return " ".join(sentences[i] for i in sorted(best))[:limit]
+
+
+def source_catalog(catalog: dict, preview: list[dict] | None = None) -> str:
+    """Describe what each enabled source holds, so routing is based on real contents.
+
+    `preview` holds the passages closest to the question. Showing them lets the model see whether the files
+    cover the topic instead of guessing from filenames.
+    """
+    lines = []
+    if "documents" in catalog:
+        lines.append("- documents: text search over uploaded files, for policies, explanations, reports, people and "
+                     "plans: " + ", ".join(catalog["documents"][:30]))
+        for p in preview or []:
+            lines.append(f"    closest passage, {p['source_name']}: \"{p['text']}\"")
+    if "database" in catalog:
+        lines.append("- database: SQL over tables, for filtering, counting, sums, averages, rankings or looking up "
+                     "records: " + "; ".join(catalog["database"][:12]))
+    if "web" in catalog:
+        lines.append("- web: public internet search, for current events or facts the files would not contain")
+    return "\n".join(lines)
+
+
+async def classify(ctx: RunContext, question: str, catalog: dict, history: list[dict],
+                   preview: list[dict] | None = None) -> BaseModel:
+    """Decide between direct retrieval and multi-step research, and pick a source for the direct case."""
+    # Field names are in alphabetical order on purpose: Ollama generates keys alphabetically, and the model should
+    # reason before it decides.
+    fields: dict = {"analysis": (str, ...), "multi_hop": (bool, ...), "source": (_source_type(list(catalog)), ...)}
+    context = ""
+    if history:
+        fields = fields | {"full_question": (str, ...)}
+        turns = "\n".join(f"{m['role']}: {m['content'][:500]}" for m in history[-4:])
+        context = (f"Conversation so far:\n{turns}\n\nRewrite the new question as full_question, "
+                   "replacing references like 'it' or 'that one' with what they refer to. ")
+    schema = create_model("Classification", **fields)
+    prompt = (f"{context}Sources available:\n{source_catalog(catalog, preview)}\n\nNew question: {question}\n\n"
+              "TASK: Classify the question.\n"
+              "- analysis: at most 20 words on which facts must be looked up, and where.\n"
+              "- multi_hop: true only if it needs two or more separate lookups, such as facts about different topics, "
+              "a comparison of things described in different places, or one answer needed to ask for the next. "
+              "One SQL query, even with grouping or a join, is a single lookup.\n"
+              "- source: the single best source to start with. Prefer documents if a closest passage covers the topic, "
+              "and database if the answer is a record, count, total, average or ranking from a table.")
+    return await ctx.llm_json(messages(prompt), schema, 160)
+
+
+async def plan(ctx: RunContext, question: str, catalog: dict,
+               preview: list[dict] | None = None) -> list[SubQuestion]:
+    """Break a complex question into sub-questions with sources and dependencies."""
+    limit = ctx.limits.max_sub_questions
+    item = create_model("PlannedQuestion", expected=(str, ...), question=(str, ...),
+                        source=(_source_type(list(catalog)), ...), uses_answers_of=(list[int], ...))
+    schema = create_model("ResearchPlan", sub_questions=(list[item], Field(min_length=1, max_length=limit)))
+    prompt = (f"Sources available:\n{source_catalog(catalog, preview)}\n\nQuestion: {question}\n\n"
+              f"TASK: Split the question into the fewest sub-questions that fully cover it (at most {limit}).\n"
+              "- expected: at most 10 words on what evidence would answer it.\n"
+              "- question: one self-contained lookup that names its subject. Do not add topics that were not asked.\n"
+              "- source: the best source for that sub-question.\n"
+              "- uses_answers_of: numbers (starting at 1) of earlier sub-questions whose answer is needed first, else [].\n"
+              "Do not add a final sub-question that only combines or compares the others.")
+    result = await ctx.llm_json(messages(prompt), schema, 120 * limit)
+    return [SubQuestion(question=s.question, expected_evidence=s.expected, source=s.source,
+                        depends_on=s.uses_answers_of) for s in result.sub_questions]
+
+
+def decompose(question: str, planned: list[SubQuestion], limit: int, available: list[str]) -> list[dict]:
+    """Turn a plan into executable tasks: drop blanks and duplicates, enforce the limit, fix dependencies."""
+    tasks: list[dict] = []
+    position: dict[int, int] = {}
+    seen: dict[str, int] = {}
+    for number, sub in enumerate(planned, start=1):
+        text = " ".join(sub.question.split())
+        key = text.lower().rstrip("?. ")
+        if not key:
+            continue
+        if key in seen:
+            position[number] = seen[key]
+            continue
+        if len(tasks) >= limit:
+            break
+        position[number] = seen[key] = len(tasks)
+        # Only earlier tasks can be dependencies, which also rules out cycles.
+        depends = sorted({position[d] for d in sub.depends_on if d in position and position[d] < len(tasks)})
+        tasks.append(new_task(len(tasks), text, sub.source if sub.source in available else available[0],
+                              sub.expected_evidence, depends))
+    return tasks or [new_task(0, question, available[0])]
+
+
+def new_task(index: int, question: str, source: str, expected: str = "", depends_on: list[int] | None = None) -> dict:
+    return {"index": index, "question": question, "query": question, "source": source, "expected_evidence": expected,
+            "depends_on": depends_on or [], "status": "pending", "retries": 0, "grade": {}, "finding": "",
+            "tried": [], "evidence": []}
+
+
+class ResolvedQuestion(BaseModel):
+    question: str
+
+
+async def resolve_dependencies(ctx: RunContext, task: dict, findings: list[tuple[str, str]]) -> str:
+    """Fill answers from earlier sub-questions into a dependent one."""
+    known = "\n".join(f"- {q} -> {a}" for q, a in findings)
+    prompt = (f"Already established:\n{known}\n\nNext question: {task['question']}\n\n"
+              "TASK: Return the next question as a short, self-contained question. Replace only its indirect references "
+              "(such as 'that region' or 'the category that sold the most') with the name already established. Add "
+              "nothing else. If it already names its subject, return it unchanged. Do not answer it.")
+    return (await ctx.llm_json(messages(prompt), ResolvedQuestion, 120)).question.strip() or task["question"]

@@ -1,91 +1,90 @@
-# Deployment Guide
+# Deployment
 
-The project is deployment-ready: two containers (FastAPI + Vite), an env-driven
-config, Alembic-managed schema, health checks, and SQLite-by-default with a
-Postgres switch.
+## On your own computer
 
-## Option 1 — Docker Compose (any VPS / cloud VM)
+`python run.py` needs Python 3.11+, Ollama, and Node.js 20+ if the web app is not built yet. Data is kept in
+`backend/data`. Options: `--port 9000`, `--no-browser`, `--no-models`.
+
+## Docker Compose
 
 ```bash
-git clone <your-repo-url> && cd agentic-rag-assistant
-cp .env.example .env
-# edit .env: set OPENAI_API_KEY / TAVILY_API_KEY for full features
 docker compose up --build -d
-docker compose ps          # both services healthy?
 ```
 
-| Service | Port | Notes |
-|---|---|---|
-| `backend` | 8000 | runs `alembic upgrade head` → `seed` → `uvicorn` on start |
-| `frontend` | 5173 | Vite dev/preview server, proxies `/api` → `backend` |
+| Service | Role |
+| --- | --- |
+| `app` | API and web app on <http://localhost:8000> |
+| `db` | PostgreSQL 17 with pgvector |
+| `ollama` | Runs the models |
+| `models` | Downloads the models once, then exits |
+| `searxng` | Optional private web search |
 
-Data persistence: the `rag-data` volume holds the SQLite database
-(`DATABASE_URL=sqlite:///./data/agentic_rag.db` inside the container).
-
-### Put HTTPS in front (recommended for sharing)
-
-```nginx
-# /etc/nginx/sites-available/rag.example.com
-server {
-    listen 443 ssl http2;
-    server_name rag.example.com;
-    ssl_certificate     /etc/letsencrypt/live/rag.example.com/fullchain.pem;
-    ssl_certificate_key /etc/letsencrypt/live/rag.example.com/privkey.pem;
-
-    location / { proxy_pass http://127.0.0.1:5173; proxy_set_header Host $host; }
-    location /api/ { proxy_pass http://127.0.0.1:8000; proxy_set_header Host $host; }
-    location /api/research/stream {            # SSE: no buffering
-        proxy_pass http://127.0.0.1:8000;
-        proxy_buffering off;
-        proxy_read_timeout 300s;
-    }
-}
-```
+Follow the model download with:
 
 ```bash
-sudo certbot --nginx -d rag.example.com
+docker compose logs -f models
 ```
 
-> SSE (`/api/research/stream`) requires `proxy_buffering off` — without it the
-> live trace arrives all at once instead of streaming.
+On macOS, Docker cannot use the GPU. `python run.py` with the native Ollama app is much faster there.
 
-## Option 2 — Split PaaS deployment (no VPS)
-
-**Backend → Render / Railway / Fly.io**
+### NVIDIA GPU
 
 ```bash
-# build command:  pip install -r requirements.txt && alembic upgrade head && python -m app.utils.seed
-# start command:  uvicorn app.main:app --host 0.0.0.0 --port $PORT
-# env:           DATABASE_URL=postgresql+psycopg://… (Render Postgres)
+docker compose -f docker-compose.yml -f docker-compose.gpu.yml up --build -d
 ```
 
-**Frontend → Vercel / Netlify**
+### Private web search
+
+Put `SEARXNG_URL=http://searxng:8080` in `.env`, then:
 
 ```bash
-cd frontend && npm ci && npm run build     # static output in dist/
-# env: BACKEND_URL=https://your-api.onrender.com  (used by the /api proxy)
+docker compose --profile search up --build -d
 ```
 
-Set `BACKEND_URL` in the frontend build environment — the Vite proxy config
-reads it, so no URL is ever hardcoded in browser code.
+## Hugging Face Space
 
-## Production checklist
+`deploy/huggingface` builds one container with the app, Ollama and the models. You need a Hugging Face PRO plan (Docker
+Spaces require one) and an access token with write permission. The token is used only to upload; the app needs none.
 
-- [ ] `OPENAI_API_KEY`, `TAVILY_API_KEY` set as secrets (never in the repo)
-- [ ] `DATABASE_URL` → PostgreSQL for multi-instance deployments
-- [ ] HTTPS + `proxy_buffering off` for the SSE route
-- [ ] `COST_BUDGET_USD`, `MAX_RETRIEVAL_OPS`, `REQUEST_TIMEOUT_S` tuned
-- [ ] Structured logs shipped (JSON to stdout — default)
-- [ ] Health endpoint monitored: `GET /api/health`
-- [ ] Regular `pg_dump` / volume backups (documents, runs, evaluation rows)
+```bash
+pip install huggingface_hub
+hf auth login
+python deploy/huggingface/deploy.py
+```
 
-## Scaling notes
+The Space is private unless you add `--public`. There is no login, so everyone who can open it shares the same files and
+history. Its storage is erased on restart, and the sample files are loaded again each time. The default hardware has 2 CPU
+cores, so answers can take several minutes; choose a GPU in the Space settings for normal use.
 
-- The retrieval index is an in-process cache rebuilt automatically when the
-  chunk population changes — with multiple uvicorn workers each worker keeps
-  its own cache (fine; rebuild is cheap for thousands of chunks).
-- For >100k chunks move vectors to pgvector and replace
-  `app/retrieval/vector_store.py` internals — the `hybrid_search()` interface
-  stays identical.
-- Rate limiting (slowapi) is in-process; add a shared store (Redis) if you run
-  multiple replicas.
+## Settings
+
+Copy `.env.example` to `.env`. Every setting is optional and none is an API key. Set `POSTGRES_PASSWORD` before the first
+start if other people can reach the machine.
+
+Changing `EMBEDDING_MODEL` or `EMBEDDING_DIM` makes stored embeddings unusable. Start with an empty database and upload
+the files again.
+
+## Sharing it with other people
+
+The app has no accounts. Anyone who can open it can read every file and run. To share it:
+
+1. Keep the port bound to `127.0.0.1`.
+2. Put a reverse proxy with TLS and sign-in in front, such as Caddy or nginx with oauth2-proxy.
+3. Set `ALLOWED_HOSTS` to the public host name, and let the proxy pass the original `Host` header.
+4. Turn off response buffering for `/api/`, or live steps arrive all at once (`proxy_buffering off;` in nginx).
+
+## Backup
+
+Local install: stop the app and copy `backend/data`. Docker: back up the `db-data` and `app-data` volumes together,
+because uploaded tables are in `app-data` and everything else is in `db-data`.
+
+## Troubleshooting
+
+| Symptom | Fix |
+| --- | --- |
+| "Cannot use Ollama" | Start Ollama. In Docker, check `docker compose logs ollama`. |
+| "Missing local model(s)" | Download it under Settings, or run the `ollama pull` command in the message |
+| Very slow answers | Pick `qwen3:1.7b` in Settings, lower "Passages per search", or use a GPU |
+| Reranker "unavailable" | The one-time download from Hugging Face failed. Search still works with fused scores. |
+| "Invalid host header" | Add the host name you use to `ALLOWED_HOSTS` |
+| "No text found" | The PDF is a scan. Run OCR first, for example with OCRmyPDF. |

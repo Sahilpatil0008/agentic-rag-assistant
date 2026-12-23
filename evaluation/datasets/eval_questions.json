@@ -1,36 +1,551 @@
 [
-  {"id": "simple-01", "category": "simple", "question": "What is Retrieval-Augmented Generation?", "expected_keywords": ["retrieval", "generation", "knowledge base", "language model"]},
-  {"id": "simple-02", "category": "simple", "question": "What chunk size is recommended for RAG ingestion?", "expected_keywords": ["500", "1000", "overlap"]},
-  {"id": "simple-03", "category": "simple", "question": "What is FAISS used for?", "expected_keywords": ["similarity search", "FAISS"]},
-  {"id": "simple-04", "category": "simple", "question": "What is pgvector?", "expected_keywords": ["PostgreSQL", "vector", "embedding"]},
-  {"id": "simple-05", "category": "simple", "question": "What is hybrid retrieval?", "expected_keywords": ["vector", "keyword", "BM25"]},
-  {"id": "simple-06", "category": "simple", "question": "What is LangGraph?", "expected_keywords": ["graph", "stateful", "nodes", "edges"]},
-  {"id": "simple-07", "category": "simple", "question": "What is citation precision?", "expected_keywords": ["citations", "retrieved"]},
-  {"id": "simple-08", "category": "simple", "question": "What embedding dimension does text-embedding-3-small produce?", "expected_keywords": ["1536", "embedding"]},
-  {"id": "multi-01", "category": "multi-hop", "question": "How does hybrid retrieval improve RAG and how does agentic RAG extend standard RAG?", "expected_keywords": ["hybrid", "agentic", "planning", "retry"]},
-  {"id": "multi-02", "category": "multi-hop", "question": "What is FAISS and how does it compare to pgvector for vector storage?", "expected_keywords": ["FAISS", "pgvector", "PostgreSQL"]},
-  {"id": "multi-03", "category": "multi-hop", "question": "What are the stages of the RAG pipeline and what does LangGraph add to agent workflows?", "expected_keywords": ["ingestion", "chunking", "embedding", "retrieval", "LangGraph"]},
-  {"id": "multi-04", "category": "multi-hop", "question": "How is citation precision different from citation coverage in RAG evaluation?", "expected_keywords": ["precision", "coverage", "citations"]},
-  {"id": "multi-05", "category": "multi-hop", "question": "What is reranking and why do vector databases need hybrid retrieval?", "expected_keywords": ["reranking", "hybrid", "keyword"]},
-  {"id": "multi-06", "category": "multi-hop", "question": "What is LangGraph checkpointing and how does it help research agents?", "expected_keywords": ["checkpointing", "pause", "resume"]},
-  {"id": "multi-07", "category": "multi-hop", "question": "What metrics measure RAG answer accuracy and retrieval relevance?", "expected_keywords": ["accuracy", "relevance", "precision"]},
-  {"id": "multi-08", "category": "multi-hop", "question": "How do chunk size and embedding dimensions affect retrieval quality?", "expected_keywords": ["chunk", "embedding", "dimension"]},
-  {"id": "cross-01", "category": "cross-source", "question": "What is RAG and what is the latest information about LangGraph releases?", "expected_keywords": ["RAG", "LangGraph"]},
-  {"id": "cross-02", "category": "cross-source", "question": "How does vector search work and what are current trends in vector databases?", "expected_keywords": ["vector", "similarity"]},
-  {"id": "cross-03", "category": "cross-source", "question": "What is hybrid retrieval and what are recent developments in AI agents?", "expected_keywords": ["hybrid", "agents"]},
-  {"id": "cross-04", "category": "cross-source", "question": "What is pgvector and what is the current state of PostgreSQL vector search?", "expected_keywords": ["pgvector", "PostgreSQL"]},
-  {"id": "cross-05", "category": "cross-source", "question": "How are RAG systems evaluated and what are current evaluation frameworks?", "expected_keywords": ["evaluation", "accuracy"]},
-  {"id": "cross-06", "category": "cross-source", "question": "What is LangGraph and what new features were added recently?", "expected_keywords": ["LangGraph", "graph"]},
-  {"id": "db-01", "category": "database", "question": "Show me product sales records from the sales table", "expected_keywords": ["Widget", "revenue", "quantity"]},
-  {"id": "db-02", "category": "database", "question": "List products from the product catalog", "expected_keywords": ["Widget Pro", "Gadget X", "price"]},
-  {"id": "db-03", "category": "database", "question": "Show customer records by region", "expected_keywords": ["Acme", "region", "segment"]},
-  {"id": "db-04", "category": "database", "question": "What sales revenue data is available in the database?", "expected_keywords": ["revenue", "region", "quantity"]},
-  {"id": "db-05", "category": "database", "question": "List customer segments from the customers table", "expected_keywords": ["Enterprise", "SMB", "customer"]},
-  {"id": "db-06", "category": "database", "question": "Show product prices from the products table", "expected_keywords": ["price", "category", "product"]},
-  {"id": "insuff-01", "category": "insufficient", "question": "What is the capital of Mars?", "expected_keywords": []},
-  {"id": "insuff-02", "category": "insufficient", "question": "Who won the 1998 World Cup final?", "expected_keywords": []},
-  {"id": "insuff-03", "category": "insufficient", "question": "What is the chemical formula for unobtainium?", "expected_keywords": []},
-  {"id": "insuff-04", "category": "insufficient", "question": "What did the CEO of Acme say in 2024?", "expected_keywords": []},
-  {"id": "insuff-05", "category": "insufficient", "question": "What is the stock price of a fictional company XYZ?", "expected_keywords": []},
-  {"id": "insuff-06", "category": "insufficient", "question": "How many grains of sand are on Earth?", "expected_keywords": []}
+ {
+  "id": "simple-01",
+  "category": "simple",
+  "question": "How many days do customers have to return furniture?",
+  "facts": [
+   [
+    "30 days",
+    "30"
+   ]
+  ],
+  "sources": [
+   "operations_handbook.docx"
+  ]
+ },
+ {
+  "id": "simple-02",
+  "category": "simple",
+  "question": "Who manages the North region?",
+  "facts": [
+   [
+    "Priya Nair"
+   ]
+  ],
+  "sources": [
+   "operations_handbook.docx"
+  ]
+ },
+ {
+  "id": "simple-03",
+  "category": "simple",
+  "question": "Who has to approve a discount larger than 15 percent?",
+  "facts": [
+   [
+    "Helena Brandt",
+    "finance director"
+   ]
+  ],
+  "sources": [
+   "operations_handbook.docx"
+  ]
+ },
+ {
+  "id": "simple-04",
+  "category": "simple",
+  "question": "What caused the low on-time rate in the East region?",
+  "facts": [
+   [
+    "shortage of drivers",
+    "driver shortage",
+    "drivers"
+   ],
+   [
+    "Norwich"
+   ]
+  ],
+  "sources": [
+   "q1_2026_operations_review.pdf"
+  ]
+ },
+ {
+  "id": "simple-05",
+  "category": "simple",
+  "question": "What is the operations budget for Q2?",
+  "facts": [
+   [
+    "184000",
+    "184,000"
+   ]
+  ],
+  "sources": [
+   "q1_2026_operations_review.pdf"
+  ]
+ },
+ {
+  "id": "simple-06",
+  "category": "simple",
+  "question": "What are the four stages of the standard RAG pipeline?",
+  "facts": [
+   [
+    "ingestion"
+   ],
+   [
+    "chunking"
+   ],
+   [
+    "embedding"
+   ],
+   [
+    "retrieval"
+   ]
+  ],
+  "sources": [
+   "rag_fundamentals.txt"
+  ]
+ },
+ {
+  "id": "simple-07",
+  "category": "simple",
+  "question": "Which index types does FAISS support for approximate search?",
+  "facts": [
+   [
+    "IVF"
+   ],
+   [
+    "HNSW"
+   ]
+  ],
+  "sources": [
+   "vector_databases.txt"
+  ]
+ },
+ {
+  "id": "simple-08",
+  "category": "simple",
+  "question": "How long are customer records kept?",
+  "facts": [
+   [
+    "six years",
+    "6 years"
+   ]
+  ],
+  "sources": [
+   "operations_handbook.docx"
+  ]
+ },
+ {
+  "id": "multi-01",
+  "category": "multi-hop",
+  "question": "Which region sold the most units in Q1 2026, and who manages that region?",
+  "facts": [
+   [
+    "South"
+   ],
+   [
+    "Daniel Okafor"
+   ]
+  ],
+  "sources": [
+   "sales_dataset.pdf",
+   "operations_handbook.docx"
+  ]
+ },
+ {
+  "id": "multi-02",
+  "category": "multi-hop",
+  "question": "Who manages the region with the most customer complaints, and why did that region perform poorly?",
+  "facts": [
+   [
+    "Mei Lin Zhao"
+   ],
+   [
+    "drivers"
+   ]
+  ],
+  "sources": [
+   "q1_2026_operations_review.pdf",
+   "operations_handbook.docx"
+  ]
+ },
+ {
+  "id": "multi-03",
+  "category": "multi-hop",
+  "question": "Which supplier had a factory fire, and what warranty do its office chairs carry?",
+  "facts": [
+   [
+    "Norvik"
+   ],
+   [
+    "60"
+   ]
+  ],
+  "sources": [
+   "q1_2026_operations_review.pdf",
+   "product_catalog.csv"
+  ]
+ },
+ {
+  "id": "multi-04",
+  "category": "multi-hop",
+  "question": "What is the return period for the product category that sold the most units?",
+  "facts": [
+   [
+    "Stationery"
+   ],
+   [
+    "7 days",
+    "7"
+   ]
+  ],
+  "sources": [
+   "sales_dataset.pdf",
+   "operations_handbook.docx"
+  ]
+ },
+ {
+  "id": "multi-05",
+  "category": "multi-hop",
+  "question": "What restocking fee applies to assembled furniture, and when will a second furniture supplier be qualified?",
+  "facts": [
+   [
+    "15 percent",
+    "15%"
+   ],
+   [
+    "30 June 2026",
+    "June 30, 2026",
+    "30 June"
+   ]
+  ],
+  "sources": [
+   "operations_handbook.docx",
+   "q1_2026_operations_review.pdf"
+  ]
+ },
+ {
+  "id": "multi-06",
+  "category": "multi-hop",
+  "question": "How does agentic RAG extend standard RAG, and which LangGraph feature lets a workflow pause and resume?",
+  "facts": [
+   [
+    "planning"
+   ],
+   [
+    "evidence grading",
+    "grading"
+   ],
+   [
+    "checkpointing"
+   ]
+  ],
+  "sources": [
+   "rag_fundamentals.txt",
+   "langgraph_workflows.txt"
+  ]
+ },
+ {
+  "id": "multi-07",
+  "category": "multi-hop",
+  "question": "What is citation precision, and what is hybrid retrieval?",
+  "facts": [
+   [
+    "actually retrieved",
+    "retrieved sources"
+   ],
+   [
+    "keyword",
+    "BM25"
+   ]
+  ],
+  "sources": [
+   "evaluation_metrics.txt",
+   "rag_fundamentals.txt"
+  ]
+ },
+ {
+  "id": "multi-08",
+  "category": "multi-hop",
+  "question": "Which hub does the manager of the West region work from, and what was the on-time rate there?",
+  "facts": [
+   [
+    "Bristol"
+   ],
+   [
+    "94"
+   ]
+  ],
+  "sources": [
+   "operations_handbook.docx",
+   "q1_2026_operations_review.pdf"
+  ]
+ },
+ {
+  "id": "cross-01",
+  "category": "cross-source",
+  "question": "What does our handbook say about furniture returns, and what does Wikipedia say a restocking fee is?",
+  "facts": [
+   [
+    "30 days",
+    "30"
+   ],
+   [
+    "fee"
+   ]
+  ],
+  "sources": [
+   "operations_handbook.docx",
+   "web"
+  ]
+ },
+ {
+  "id": "cross-02",
+  "category": "cross-source",
+  "question": "What does our document say LangGraph is, and who develops the LangChain framework?",
+  "facts": [
+   [
+    "stateful"
+   ],
+   [
+    "Harrison Chase",
+    "LangChain Inc",
+    "LangChain, Inc"
+   ]
+  ],
+  "sources": [
+   "langgraph_workflows.txt",
+   "web"
+  ]
+ },
+ {
+  "id": "cross-03",
+  "category": "cross-source",
+  "question": "How does our document describe pgvector, and what is the latest major version of PostgreSQL?",
+  "facts": [
+   [
+    "extension"
+   ],
+   [
+    "18",
+    "19"
+   ]
+  ],
+  "sources": [
+   "vector_databases.txt",
+   "web"
+  ]
+ },
+ {
+  "id": "cross-04",
+  "category": "cross-source",
+  "question": "Which of our regional hubs is in Norwich, and what county is Norwich in?",
+  "facts": [
+   [
+    "East"
+   ],
+   [
+    "Norfolk"
+   ]
+  ],
+  "sources": [
+   "operations_handbook.docx",
+   "web"
+  ]
+ },
+ {
+  "id": "cross-05",
+  "category": "cross-source",
+  "question": "Where was the Norvik Interiors plant that had a fire, and what country is that city in?",
+  "facts": [
+   [
+    "Aarhus"
+   ],
+   [
+    "Denmark"
+   ]
+  ],
+  "sources": [
+   "q1_2026_operations_review.pdf",
+   "web"
+  ]
+ },
+ {
+  "id": "cross-06",
+  "category": "cross-source",
+  "question": "What does our document say BM25 is used for, and what does BM stand for in BM25?",
+  "facts": [
+   [
+    "keyword"
+   ],
+   [
+    "best match"
+   ]
+  ],
+  "sources": [
+   "rag_fundamentals.txt",
+   "web"
+  ]
+ },
+ {
+  "id": "db-01",
+  "category": "database",
+  "question": "What are the details of order 1001?",
+  "facts": [
+   [
+    "Laptop"
+   ],
+   [
+    "North"
+   ],
+   [
+    "2"
+   ]
+  ],
+  "sources": [
+   "sales_dataset.pdf"
+  ]
+ },
+ {
+  "id": "db-02",
+  "category": "database",
+  "question": "How many units were sold in total across all orders?",
+  "facts": [
+   [
+    "239"
+   ]
+  ],
+  "sources": [
+   "sales_dataset.pdf"
+  ]
+ },
+ {
+  "id": "db-03",
+  "category": "database",
+  "question": "Which product sold the most units overall, and how many?",
+  "facts": [
+   [
+    "Notebook"
+   ],
+   [
+    "50"
+   ]
+  ],
+  "sources": [
+   "sales_dataset.pdf"
+  ]
+ },
+ {
+  "id": "db-04",
+  "category": "database",
+  "question": "How many units did each region sell?",
+  "facts": [
+   [
+    "71"
+   ],
+   [
+    "58"
+   ],
+   [
+    "57"
+   ],
+   [
+    "53"
+   ]
+  ],
+  "sources": [
+   "sales_dataset.pdf"
+  ]
+ },
+ {
+  "id": "db-05",
+  "category": "database",
+  "question": "Which product generated the most revenue, using units sold multiplied by unit price?",
+  "facts": [
+   [
+    "Laptop"
+   ],
+   [
+    "2697"
+   ]
+  ],
+  "sources": [
+   "sales_dataset.pdf",
+   "product_catalog.csv"
+  ]
+ },
+ {
+  "id": "db-06",
+  "category": "database",
+  "question": "How many units were sold in February 2026?",
+  "facts": [
+   [
+    "64"
+   ]
+  ],
+  "sources": [
+   "sales_dataset.pdf"
+  ]
+ },
+ {
+  "id": "db-07",
+  "category": "database",
+  "question": "What is the most expensive furniture item in the catalog and its price?",
+  "facts": [
+   [
+    "Sofa"
+   ],
+   [
+    "799"
+   ]
+  ],
+  "sources": [
+   "product_catalog.csv"
+  ]
+ },
+ {
+  "id": "db-08",
+  "category": "database",
+  "question": "How many Enterprise customers do we have?",
+  "facts": [
+   [
+    "4",
+    "four"
+   ]
+  ],
+  "sources": [
+   "customers.csv"
+  ]
+ },
+ {
+  "id": "insuff-01",
+  "category": "insufficient",
+  "question": "Who won the 1998 World Cup final?",
+  "facts": [],
+  "sources": []
+ },
+ {
+  "id": "insuff-02",
+  "category": "insufficient",
+  "question": "What is the salary of the North region manager?",
+  "facts": [],
+  "sources": []
+ },
+ {
+  "id": "insuff-03",
+  "category": "insufficient",
+  "question": "What is the return period for groceries?",
+  "facts": [],
+  "sources": []
+ },
+ {
+  "id": "insuff-04",
+  "category": "insufficient",
+  "question": "What was the on-time delivery rate in Q3 2027?",
+  "facts": [],
+  "sources": []
+ },
+ {
+  "id": "insuff-05",
+  "category": "insufficient",
+  "question": "What is the phone number of Helix Computing?",
+  "facts": [],
+  "sources": []
+ },
+ {
+  "id": "insuff-06",
+  "category": "insufficient",
+  "question": "Which region sold the most units in 2023?",
+  "facts": [],
+  "sources": []
+ }
 ]

@@ -1,130 +1,72 @@
-/**
- * API client. All calls use relative /api paths (proxied by Vite in dev),
- * so the browser never references localhost directly.
- */
-import type {
-  AnalyticsOverview,
-  Comparison,
-  DocumentItem,
-  EvalResult,
-  HealthResponse,
-  ResearchResponse,
-  RunDetail,
-  RunListItem,
-  StreamDoneEvent,
-  TraceStep,
-} from "../types";
+import type { Comparison, Dataset, DocumentDetail, DocumentItem, EvaluationState, Overview, ResearchOptions, RunDetail, RunSummary, System, SystemInfo } from "../types";
+
+export class ApiError extends Error {
+  constructor(message: string, public status: number) { super(message); }
+}
 
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
-  const res = await fetch(path, init);
-  if (!res.ok) {
-    let detail = res.statusText;
-    try {
-      const body = await res.json();
-      detail = body.detail || JSON.stringify(body);
-    } catch {
-      /* keep statusText */
-    }
-    throw new Error(`${res.status}: ${detail}`);
-  }
-  return res.json() as Promise<T>;
-}
-
-export const api = {
-  health: () => request<HealthResponse>("/api/health"),
-
-  listRuns: () => request<RunListItem[]>("/api/research"),
-  getRun: (id: string) => request<RunDetail>(`/api/research/${id}`),
-  getTrace: (id: string) =>
-    request<{ trace: TraceStep[]; plan: unknown }>(`/api/research/${id}/trace`),
-
-  listDocuments: () => request<DocumentItem[]>("/api/documents"),
-  deleteDocument: (id: string) =>
-    request<{ deleted: string }>(`/api/documents/${id}`, { method: "DELETE" }),
-
-  uploadDocument: async (file: File) => {
-    const form = new FormData();
-    form.append("file", file);
-    return request<DocumentItem>("/api/documents/upload", { method: "POST", body: form });
-  },
-
-  evaluate: (system: string) =>
-    request<{ evaluated: number }>("/api/evaluate", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ system }),
-    }),
-  evalResults: () => request<EvalResult[]>("/api/evaluate/results"),
-  analyticsOverview: () => request<AnalyticsOverview>("/api/analytics/overview"),
-  analyticsComparison: () => request<Comparison>("/api/analytics/comparison"),
-};
-
-export interface StreamHandlers {
-  onStep: (step: TraceStep) => void;
-  onDone: (ev: StreamDoneEvent) => void;
-  onError: (msg: string) => void;
-}
-
-/**
- * Run research over POST /api/research/stream and dispatch real SSE events
- * as the backend graph executes (live trace, no polling).
- */
-export async function streamResearch(
-  body: { question: string; sources: string[]; session_id?: string },
-  handlers: StreamHandlers,
-  signal?: AbortSignal,
-): Promise<void> {
   let res: Response;
   try {
-    res = await fetch("/api/research/stream", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(body),
-      signal,
-    });
-  } catch (e) {
-    handlers.onError(e instanceof Error ? e.message : String(e));
-    return;
+    res = await fetch(`/api${path}`, init);
+  } catch {
+    throw new ApiError("Cannot reach the backend. Check that it is running.", 0);
   }
-  if (!res.ok || !res.body) {
-    handlers.onError(`Request failed: ${res.status} ${res.statusText}`);
-    return;
+  if (!res.ok) {
+    const body = await res.json().catch(() => null);
+    const detail = body?.detail;
+    const message = typeof detail === "string" ? detail : Array.isArray(detail) ? detail.map((d) => d.msg).join(". ") : null;
+    throw new ApiError(message ?? (res.status >= 500 ? "The backend is not responding. Check that it is running." : res.statusText), res.status);
   }
-  const reader = res.body.getReader();
-  const decoder = new TextDecoder();
-  let buffer = "";
-  try {
-    for (;;) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      buffer += decoder.decode(value, { stream: true });
-      const chunks = buffer.split("\n\n");
-      buffer = chunks.pop() || "";
-      for (const chunk of chunks) {
-        const line = chunk.trim();
-        if (!line.startsWith("data: ")) continue;
-        const payload = JSON.parse(line.slice(6));
-        if (payload.type === "done") {
-          handlers.onDone(payload as StreamDoneEvent);
-        } else if (payload.type === "error") {
-          handlers.onError(payload.detail || "Stream error");
-        } else {
-          handlers.onStep(payload as TraceStep);
-        }
-      }
-    }
-  } catch (e) {
-    if ((e as Error).name !== "AbortError") {
-      handlers.onError(e instanceof Error ? e.message : String(e));
-    }
-  }
+  return res.status === 204 ? (undefined as T) : res.json();
 }
+const post = <T,>(path: string, body?: unknown) =>
+  request<T>(path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body ?? {}) });
 
-/** Synchronous research call (used by evaluate and non-streaming paths). */
-export function runResearch(question: string, sources: string[]): Promise<ResearchResponse> {
-  return request<ResearchResponse>("/api/research", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ question, sources }),
+export const api = {
+  startRun: (question: string, options: ResearchOptions, system: System = "agentic", session_id?: string) =>
+    post<{ run_id: string; session_id: string }>("/research", { question, options, system, session_id }),
+  runs: (q = "", offset = 0) => request<RunSummary[]>(`/research?limit=50&offset=${offset}&q=${encodeURIComponent(q)}`),
+  run: (id: string) => request<RunDetail>(`/research/${id}`),
+  cancelRun: (id: string) => post(`/research/${id}/cancel`),
+  resumeRun: (id: string) => post(`/research/${id}/resume`),
+  deleteRun: (id: string) => request<void>(`/research/${id}`, { method: "DELETE" }),
+  documents: () => request<DocumentItem[]>("/documents"),
+  document: (id: string) => request<DocumentDetail>(`/documents/${id}`),
+  deleteDocument: (id: string) => request<void>(`/documents/${id}`, { method: "DELETE" }),
+  loadSamples: () => post<DocumentItem[]>("/documents/samples"),
+  upload: (file: File) => {
+    const form = new FormData();
+    form.append("file", file);
+    return request<DocumentItem>("/documents/upload", { method: "POST", body: form });
+  },
+  datasets: () => request<Dataset[]>("/datasets"),
+  preview: (table: string) => request<{ columns: string[]; rows: (string | number | null)[][] }>(`/datasets/${table}/preview`),
+  system: () => request<SystemInfo>("/system"),
+  overview: () => request<Overview>("/analytics/overview"),
+  comparison: () => request<Comparison>("/analytics/comparison"),
+  evaluation: () => request<EvaluationState>("/evaluate/results"),
+  evaluate: (body: { system: System | "both"; category?: string; web?: boolean }) => post<{ total: number }>("/evaluate", body),
+  stopEvaluation: () => post("/evaluate/stop"),
+};
+
+/** Download a model through the local Ollama server, reporting progress from 0 to 1 (null while size is unknown). */
+export async function pullModel(model: string, onProgress: (status: string, fraction: number | null) => void): Promise<void> {
+  const res = await fetch("/api/system/models/pull", {
+    method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ model }),
   });
+  if (!res.ok || !res.body) throw new ApiError("The download could not start.", res.status);
+  const reader = res.body.pipeThrough(new TextDecoderStream()).getReader();
+  let buffer = "";
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) return;
+    buffer += value;
+    const events = buffer.split("\n\n");
+    buffer = events.pop() ?? "";
+    for (const e of events.filter((x) => x.startsWith("data: "))) {
+      const data = JSON.parse(e.slice(6));
+      if (data.type === "error") throw new ApiError(data.detail, 500);
+      if (data.type === "progress") onProgress(data.status, data.total ? (data.completed ?? 0) / data.total : null);
+    }
+  }
 }
