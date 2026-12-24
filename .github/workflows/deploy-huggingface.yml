@@ -1,0 +1,39 @@
+# Uploads the app to a Hugging Face Space. Start it by hand: Actions > Deploy to Hugging Face > Run workflow.
+# Needs one repository secret, HF_TOKEN: a Hugging Face access token with write permission.
+name: Deploy to Hugging Face
+
+on:
+  workflow_dispatch:
+    inputs:
+      space_name:
+        description: Name of your Space, without your username
+        required: true
+        default: agentic-rag-assistant
+
+permissions:
+  contents: read
+
+concurrency: deploy-huggingface
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install huggingface_hub==2.8.0
+      - name: Upload to the Space
+        env:
+          HF_TOKEN: ${{ secrets.HF_TOKEN }}
+          SPACE_NAME: ${{ inputs.space_name }}
+        run: |
+          if [ -z "$HF_TOKEN" ]; then
+            echo "::error::Add the repository secret HF_TOKEN first (Settings > Secrets and variables > Actions)."
+            exit 1
+          fi
+          python deploy/huggingface/deploy.py --name "$SPACE_NAME"

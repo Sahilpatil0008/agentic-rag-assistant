@@ -13,6 +13,7 @@ import tempfile
 from pathlib import Path
 
 from huggingface_hub import HfApi
+from huggingface_hub.errors import HfHubHTTPError
 
 ROOT = Path(__file__).resolve().parents[2]
 HERE = "deploy/huggingface"
@@ -45,4 +46,10 @@ def main() -> None:
 
 
 if __name__ == "__main__":
-    main()
+    try:
+        main()
+    except HfHubHTTPError as exc:
+        status = exc.response.status_code if exc.response is not None else None
+        hint = {401: "The access token is missing or wrong.", 402: "Docker Spaces need a Hugging Face PRO plan.",
+                403: "The token has no write permission, or the plan does not allow Docker Spaces."}.get(status, "")
+        raise SystemExit(f"{hint}\n{exc}".strip()) from exc

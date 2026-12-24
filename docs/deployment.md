@@ -52,6 +52,9 @@ hf auth login
 python deploy/huggingface/deploy.py
 ```
 
+Or deploy from GitHub, without Python on your computer: save the token as a repository secret named `HF_TOKEN` (Settings >
+Secrets and variables > Actions), then open Actions > Deploy to Hugging Face > Run workflow.
+
 The Space is private unless you add `--public`. There is no login, so everyone who can open it shares the same files and
 history. Its storage is erased on restart, and the sample files are loaded again each time. The default hardware has 2 CPU
 cores, so answers can take several minutes; choose a GPU in the Space settings for normal use.
