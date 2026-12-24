@@ -123,6 +123,58 @@ def check_years(question: str, sql: str, used: list[dict]) -> None:
                         f"{' or '.join(dated)} by that year.")
 
 
+async def check_double_counting(sql: str, by_name: dict[str, dict]) -> None:
+    """Reject totals over a join that repeats rows, because every repeated row is counted again.
+
+    Joining sales to customers by region repeats each sale once for every customer in that region.
+    """
+    for select_ in sqlglot.parse_one(sql, read="sqlite").find_all(exp.Select):
+        joins = select_.args.get("joins") or []
+        source = select_.args.get("from_") or select_.args.get("from")
+        tables = {t.alias_or_name.lower(): t.name.lower() for t in
+                  [source.this if source else None, *(j.this for j in joins)] if isinstance(t, exp.Table)}
+        tables = {alias: name for alias, name in tables.items() if name in by_name}
+        if len(tables) < 2:
+            continue
+
+        def owner(column: exp.Column, tables=tables) -> str | None:
+            if column.table:
+                return column.table.lower() if column.table.lower() in tables else None
+            return next((a for a, n in tables.items()
+                         if column.name.lower() in {c["name"].lower() for c in by_name[n]["columns"]}), None)
+
+        keys: dict[str, set[str]] = {alias: set() for alias in tables}
+        for join in joins:
+            for shared in join.args.get("using") or []:
+                for alias in tables:
+                    keys[alias].add(shared.name)
+        conditions = [j.args["on"] for j in joins if j.args.get("on")]
+        conditions += [select_.args["where"]] if select_.args.get("where") else []
+        for equal in (e for c in conditions for e in c.find_all(exp.EQ)):
+            left, right = equal.this, equal.expression
+            if isinstance(left, exp.Column) and isinstance(right, exp.Column) and owner(left) != owner(right):
+                for column in (left, right):
+                    if alias := owner(column):
+                        keys[alias].add(column.name)
+        repeating = []
+        for alias, columns in keys.items():
+            quoted = ", ".join(exp.to_identifier(c, quoted=True).sql(dialect="sqlite") for c in sorted(columns))
+            table = exp.to_identifier(tables[alias], quoted=True).sql(dialect="sqlite")
+            probe = (f"SELECT 1 FROM {table} GROUP BY {quoted} HAVING COUNT(*) > 1 LIMIT 1" if columns
+                     else f"SELECT 1 FROM {table} LIMIT 1 OFFSET 1")
+            if (await asyncio.to_thread(execute_read, probe, {}))[1]:
+                repeating.append(alias)
+        for total in select_.find_all(exp.Sum, exp.Avg, exp.Count):
+            if total.find_ancestor(exp.Select) is not select_ or isinstance(total.this, exp.Distinct):
+                continue
+            owners = {owner(c) for c in total.find_all(exp.Column)} - {None}
+            others = [a for a in repeating if a not in owners] if len(owners) == 1 else repeating[1:]
+            if others:
+                raise ToolError(f"The join with {tables[others[0]]} repeats rows, so {total.sql(dialect='sqlite')} "
+                                f"counts them more than once. Remove {tables[others[0]]} from the query if it is not "
+                                "needed, or filter with IN (SELECT ...) instead of a join.")
+
+
 def _is_rename(node: exp.Expression) -> bool:
     """True for `column AS other_name`, where the new name adds words the column does not have."""
     return (isinstance(node, exp.Alias) and isinstance(node.this, exp.Column)
@@ -181,6 +233,7 @@ async def run_sql(sql: str, available: list[dict], question: str = "") -> dict:
     used = [t.name for t in sqlglot.parse_one(sql, read="sqlite").find_all(exp.Table) if t.name.lower() in by_name]
     used = list(dict.fromkeys(used))
     check_years(question, sql, [by_name[t.lower()] for t in used])
+    await check_double_counting(sql, by_name)
     columns, rows = await asyncio.to_thread(execute_read, safe, params)
     empty = not rows or all(v is None for r in rows for v in r)
     if len(set(columns)) != len(columns):

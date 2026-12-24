@@ -60,6 +60,23 @@ def recency(items: list[dict]) -> float:
     return max(scores, default=0.5)
 
 
+def grounded_finding(found: str, items: list[dict]) -> str:
+    """Keep the model's summary only if it repeats something from the evidence.
+
+    Later sub-questions are built from it, and small models sometimes return a placeholder such as "text". A
+    single-row database result can state its own values instead.
+    """
+    words = set(content_tokens(found))
+    rows, columns = items[0]["meta"].get("rows") or [], items[0]["meta"].get("columns") or []
+    if items[0]["source_type"] == "database" and len(rows) == 1:
+        names = set(content_tokens(" ".join(v for v in rows[0] if isinstance(v, str))))
+        values = names or set(content_tokens(" ".join(str(v) for v in rows[0])))
+        if not words & values:
+            return ", ".join(f"{c.replace('_', ' ')} {v}" for c, v in zip(columns, rows[0], strict=False))
+        return found
+    return found if words & set(content_tokens(" ".join(i["text"] for i in items))) else ""
+
+
 async def grade(ctx: RunContext, question: str, items: list[dict], known: list[str] | None = None) -> Grade:
     """Grade the evidence collected for one sub-question. `known` holds answers already found and verified as evidence."""
     if not items:
@@ -99,7 +116,7 @@ async def grade(ctx: RunContext, question: str, items: list[dict], known: list[s
     else:
         sufficient = judgement.sufficient
         score = 0.5 * signals + (0.5 if sufficient else 0.0)
-        missing, finding = judgement.missing, judgement.found if sufficient else ""
+        missing, finding = judgement.missing, grounded_finding(judgement.found, items) if sufficient else ""
     sufficient = sufficient and score >= settings.evidence_threshold
     confidence = "high" if sufficient and score >= 0.8 else "medium" if sufficient else "low"
     parts = f"relevance {relevance:.2f}, term coverage {coverage:.2f}, source reliability {reliability:.2f}"

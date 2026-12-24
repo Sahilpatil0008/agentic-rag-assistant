@@ -1,0 +1,4 @@
+# Streamlit Community Cloud installs this file because it sits next to app.py.
+-r ../../backend/requirements.txt
+streamlit>=1.69
+zstandard>=0.23

@@ -3,7 +3,7 @@ import httpx
 import pytest
 
 from app.agents import writer
-from app.agents.grader import grade
+from app.agents.grader import grade, grounded_finding
 from app.agents.planner import SubQuestion, decompose, resolve_dependencies
 from app.agents.prompts import evidence_block
 from app.core.errors import BudgetExceeded, ModelOutputError, ModelUnavailable
@@ -190,3 +190,13 @@ async def test_missing_model_names_the_fix(llm):
 def test_repeated_lines_are_dropped_but_table_rows_stay():
     text = "- A [1].\n- B [2].\n- A [1].\n\n| x |\n| x |"
     assert writer.drop_repeated_lines(text) == "- A [1].\n- B [2].\n\n| x |\n| x |"
+
+
+def test_a_placeholder_finding_is_replaced_by_the_database_row():
+    row = {"source_type": "database", "text": "region | total\nSouth | 71",
+           "meta": {"columns": ["region", "total_units"], "rows": [["South", 71]]}}
+    assert grounded_finding("text", [row]) == "region South, total units 71"
+    assert grounded_finding("South sold 71 units", [row]) == "South sold 71 units"
+    passage = {"source_type": "document", "text": "Priya Nair manages the North region.", "meta": {}}
+    assert grounded_finding("text", [passage]) == ""
+    assert grounded_finding("Priya Nair", [passage]) == "Priya Nair"

@@ -41,6 +41,31 @@ Put `SEARXNG_URL=http://searxng:8080` in `.env`, then:
 docker compose --profile search up --build -d
 ```
 
+## Streamlit Community Cloud
+
+Free, and needs neither a token nor an API key. `deploy/streamlit` is a small web page that starts Ollama and the same
+backend on Streamlit's server.
+
+1. Sign in at <https://share.streamlit.io> with GitHub and choose **Create app**, then deploy from GitHub.
+2. Set the repository to your copy of this project, the branch to `main` and the main file to `deploy/streamlit/app.py`.
+3. Under **Advanced settings**, choose Python 3.12. Leave the secrets empty. Then choose **Deploy**.
+
+Each `git push` to `main` updates the app. The first visit after a restart downloads about 1.7 GB of models.
+
+Streamlit limits an app to about 2.7 GB of memory and 2 CPU cores, so this version uses the smaller `qwen3:1.7b` model, which
+is less accurate than the default. See the results in the README. Visitors see only their own uploads and questions on the
+page, but there is no login, and everything is erased when the app restarts. Do not upload confidential files.
+
+To try the page on your own computer:
+
+```bash
+pip install -r deploy/streamlit/requirements.txt
+```
+
+```bash
+streamlit run deploy/streamlit/app.py
+```
+
 ## Hugging Face Space
 
 **Without a token, in the browser.** Put the contents of `deploy/huggingface/Dockerfile.from-github` in a file named

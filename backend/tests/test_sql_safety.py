@@ -105,3 +105,29 @@ async def test_mixed_up_table_aliases_are_repaired(samples):
                          "JOIN product_catalog p ON s.product = p.product GROUP BY p.product "
                          "ORDER BY revenue DESC LIMIT 1", await load_datasets())
     assert item["meta"]["rows"][0][0] == "Laptop"
+
+
+@pytest.mark.parametrize("sql", [
+    "SELECT c.region, SUM(s.units) AS total FROM customers c JOIN sales_dataset s ON c.region = s.region "
+    "GROUP BY c.region ORDER BY total DESC LIMIT 1",
+    "SELECT SUM(units) AS total FROM sales_dataset JOIN customers USING (region)",
+    "SELECT COUNT(*) AS n FROM sales_dataset s, customers c WHERE s.region = c.region",
+    "SELECT SUM(s.units) AS total FROM sales_dataset s CROSS JOIN customers c",
+])
+async def test_totals_over_repeated_rows_are_rejected(samples, sql):
+    with pytest.raises(ToolError, match="more than once"):
+        await run_sql(sql, await load_datasets())
+
+
+@pytest.mark.parametrize("sql", [
+    "SELECT p.category, SUM(s.units * p.unit_price) AS revenue FROM sales_dataset s "
+    "JOIN product_catalog p ON s.product = p.product GROUP BY p.category",
+    "SELECT p.supplier, COUNT(*) AS n FROM sales_dataset s JOIN product_catalog p ON s.product = p.product "
+    "GROUP BY p.supplier",
+    "SELECT COUNT(DISTINCT c.customer_name) AS n FROM customers c JOIN sales_dataset s ON c.region = s.region",
+    "SELECT SUM(units) AS total FROM sales_dataset WHERE region IN (SELECT region FROM customers "
+    "WHERE segment = 'SMB')",
+    "SELECT c.customer_name, s.units FROM customers c JOIN sales_dataset s ON c.region = s.region",
+])
+async def test_totals_over_a_safe_join_are_allowed(samples, sql):
+    assert not (await run_sql(sql, await load_datasets()))["empty"]
