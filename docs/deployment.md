@@ -43,6 +43,9 @@ docker compose --profile search up --build -d
 
 ## Streamlit Community Cloud
 
+> **Experimental, not ready to publish.** The smaller model used here got 62.5% on the first 12 evaluation questions, and
+> some of its wrong answers were marked as verified. The default model scored 95.8% on all 36.
+
 Free, and needs neither a token nor an API key. `deploy/streamlit` is a small web page that starts Ollama and the same
 backend on Streamlit's server.
 
@@ -53,7 +56,7 @@ backend on Streamlit's server.
 Each `git push` to `main` updates the app. The first visit after a restart downloads about 1.7 GB of models.
 
 Streamlit limits an app to about 2.7 GB of memory and 2 CPU cores, so this version uses the smaller `qwen3:1.7b` model, which
-is less accurate than the default. See the results in the README. Visitors see only their own uploads and questions on the
+is much less accurate than the default. Visitors see only their own uploads and questions on the
 page, but there is no login, and everything is erased when the app restarts. Do not upload confidential files.
 
 To try the page on your own computer:

@@ -69,7 +69,7 @@ def grounded_finding(found: str, items: list[dict]) -> str:
     words = set(content_tokens(found))
     rows, columns = items[0]["meta"].get("rows") or [], items[0]["meta"].get("columns") or []
     if items[0]["source_type"] == "database" and len(rows) == 1:
-        names = set(content_tokens(" ".join(v for v in rows[0] if isinstance(v, str))))
+        names = set(content_tokens(" ".join(v for v in rows[0] if isinstance(v, str) and not v[:1].isdigit())))
         values = names or set(content_tokens(" ".join(str(v) for v in rows[0])))
         if not words & values:
             return ", ".join(f"{c.replace('_', ' ')} {v}" for c, v in zip(columns, rows[0], strict=False))

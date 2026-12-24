@@ -4,12 +4,14 @@ Streamlit Community Cloud runs one Python app and has no Docker, so both are sta
 127.0.0.1 only. A small model is used because an app there gets at most about 2.7 GB of memory.
 """
 import atexit
+import contextlib
 import hashlib
 import io
 import json
 import os
 import platform
 import shutil
+import signal
 import subprocess
 import sys
 import tarfile
@@ -28,7 +30,8 @@ OLLAMA_PORT, API_PORT = 11435, 8765
 API = f"http://127.0.0.1:{API_PORT}"
 OLLAMA = f"http://127.0.0.1:{OLLAMA_PORT}"
 LLM = os.environ.get("LLM_MODEL", "qwen3:1.7b")
-EMBEDDER = os.environ.get("EMBEDDING_MODEL", "nomic-embed-text")
+# The 8-bit version of nomic-embed-text needs half the memory.
+EMBEDDER = os.environ.get("EMBEDDING_MODEL", "huggingface.co/nomic-ai/nomic-embed-text-v1.5-GGUF:Q8_0")
 
 
 # Kept on `sys` because Streamlit reloads this module after an update, while the processes keep running.
@@ -42,11 +45,12 @@ def stop_processes() -> None:
     while PROCESSES:
         process = PROCESSES.pop()
         process.terminate()
-        try:
+        with contextlib.suppress(subprocess.TimeoutExpired):
             process.wait(timeout=10)
-        except subprocess.TimeoutExpired:
-            process.kill()
-            process.wait()
+        # Ollama's model processes outlive it when it crashes, and would keep their memory.
+        with contextlib.suppress(ProcessLookupError):
+            os.killpg(process.pid, signal.SIGKILL)
+        process.wait()
 
 
 atexit.register(stop_processes)
@@ -85,7 +89,8 @@ def _install_ollama() -> str:
 
 def _start(command: list[str], log: str, cwd: Path, **env: str) -> subprocess.Popen:
     with (HOME / log).open("ab") as output:
-        process = subprocess.Popen(command, cwd=cwd, env=os.environ | env, stdout=output, stderr=subprocess.STDOUT)
+        process = subprocess.Popen(command, cwd=cwd, env=os.environ | env, stdout=output, stderr=subprocess.STDOUT,
+                                   start_new_session=True)
     PROCESSES.append(process)
     return process
 
