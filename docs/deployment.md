@@ -43,7 +43,11 @@ docker compose --profile search up --build -d
 
 ## Hugging Face Space
 
-`deploy/huggingface` builds one container with the app, Ollama and the models. You need a Hugging Face PRO plan (Docker
+**Without a token, in the browser.** Put the contents of `deploy/huggingface/Dockerfile.from-github` in a file named
+`Dockerfile` in any Docker Space and commit. The Space downloads this repository from GitHub and builds itself. To update it
+later, choose Factory rebuild in the Space settings. Forks must change the GitHub address in that file.
+
+**With a token.** `deploy/huggingface` builds one container with the app, Ollama and the models. You need a Hugging Face PRO plan (Docker
 Spaces require one) and an access token with write permission. The token is used only to upload; the app needs none.
 
 ```bash
