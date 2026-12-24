@@ -78,6 +78,9 @@ How to read this:
   accuracy on your own files, and measure it with your own questions.
 - **The agent is about four times slower.** For simple lookups the baseline is just as accurate.
 - **The baseline has no web tool.** Facts from the web that it got right came from the model's memory, without a source.
+- **Later recheck.** After changes on 24 December, 18 of the questions (all multi-hop and database ones, plus two others)
+  ran again and scored 92.6%, against 97.2% for the same questions above. One lost point is only wording ("two" instead of
+  "2"); in another the answer left out the revenue figure.
 - Web questions depend on live search results, so their scores can change between runs.
 
 Repeat it with `evaluation/scripts/run_eval.sh`. The full output is in `evaluation/results/`.
