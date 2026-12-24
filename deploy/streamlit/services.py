@@ -1,7 +1,7 @@
 """Starts what the Streamlit page needs on the same machine: Ollama with the models, and the existing backend.
 
 Streamlit Community Cloud runs one Python app and has no Docker, so both are started as local processes. They listen on
-127.0.0.1 only. A small model is used because an app there gets at most about 2.7 GB of memory.
+127.0.0.1 only. A compressed model is used because an app there gets at most about 2.7 GB of memory.
 """
 import atexit
 import contextlib
@@ -29,7 +29,8 @@ OLLAMA_SHA256 = "3c4a2bef8b1e584113787eb217dac6a185e558d0ee8e2f40f3bb2b8fdb73bca
 OLLAMA_PORT, API_PORT = 11435, 8765
 API = f"http://127.0.0.1:{API_PORT}"
 OLLAMA = f"http://127.0.0.1:{OLLAMA_PORT}"
-LLM = os.environ.get("LLM_MODEL", "qwen3:1.7b")
+# Qwen3 4B Instruct, compressed to 1.6 GB. Smaller models gave wrong answers to questions with several parts.
+LLM = os.environ.get("LLM_MODEL", "huggingface.co/unsloth/Qwen3-4B-Instruct-2507-GGUF:Q2_K")
 # The 8-bit version of nomic-embed-text needs half the memory.
 EMBEDDER = os.environ.get("EMBEDDING_MODEL", "huggingface.co/nomic-ai/nomic-embed-text-v1.5-GGUF:Q8_0")
 
@@ -130,7 +131,9 @@ class Services:
                              OLLAMA_MODELS=str(HOME / "models"), OLLAMA_NUM_PARALLEL="1",
                              OLLAMA_FLASH_ATTENTION="1", OLLAMA_KV_CACHE_TYPE="q8_0",
                              # Without this the model server keeps up to 8 GB of old prompts in memory.
-                             LLAMA_ARG_CACHE_RAM="0", MALLOC_ARENA_MAX="2")
+                             LLAMA_ARG_CACHE_RAM="0",
+                             # Do not keep a second, rearranged copy of the model: 300 MB for little extra speed.
+                             LLAMA_ARG_REPACK="0", MALLOC_ARENA_MAX="2")
         _wait(f"{OLLAMA}/api/version", self.ollama, "ollama.log")
         for model in (EMBEDDER, LLM):
             log(f"Downloading {model}")
@@ -139,7 +142,8 @@ class Services:
         self.backend = _start([sys.executable, "-m", "uvicorn", "app.main:app", "--host", "127.0.0.1", "--port",
                                str(API_PORT), "--no-access-log"], "backend.log", ROOT / "backend",
                               DATA_DIR=str(HOME / "data"), OLLAMA_BASE_URL=OLLAMA, LLM_MODEL=LLM,
-                              EMBEDDING_MODEL=EMBEDDER, LLM_NUM_CTX=os.environ.get("LLM_NUM_CTX", "4096"),
+                              EMBEDDING_MODEL=EMBEDDER, LLM_NUM_CTX=os.environ.get("LLM_NUM_CTX", "3072"),
+                              RERANKER_ENABLED=os.environ.get("RERANKER_ENABLED", "false"),
                               LLM_NUM_THREAD=os.environ.get("LLM_NUM_THREAD", "2"), MALLOC_ARENA_MAX="2",
                               MAX_DOCUMENT_MB="10", RATE_LIMIT_RESEARCH="30")
         _wait(f"{API}/api/health", self.backend, "backend.log")

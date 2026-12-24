@@ -4,7 +4,7 @@ import re
 
 import httpx
 import streamlit as st
-from services import API, LLM, Services
+from services import API, Services
 
 st.set_page_config(page_title="Agentic RAG Research Assistant", page_icon=":material/travel_explore:", layout="wide")
 
@@ -116,7 +116,8 @@ def show_run(run: dict) -> None:
 
 def ask_page(sample_ids: set[str]) -> None:
     st.title("Agentic RAG Research Assistant")
-    st.write("Ask about the sample files or your own. Every claim is checked against its source.")
+    st.write("Ask about the sample files or your own. This demo runs a heavily compressed model that makes mistakes, "
+             "so check answers against the cited sources.")
     example = st.pills("Examples", EXAMPLES, label_visibility="collapsed")
     with st.form("ask", border=False):
         question = st.text_area("Question", value=example or "", max_chars=2000, height=90)
@@ -196,8 +197,8 @@ def main() -> None:
     try:
         sample_ids = services().sample_ids
         page = st.sidebar.radio("Page", ["Ask", "Files", "History"], label_visibility="collapsed")
-        st.sidebar.caption(f"Runs {LLM} on this server. No API key. One question runs at a time, so you may have "
-                           "to wait for another visitor.")
+        st.sidebar.caption("Runs Qwen3 4B (compressed) on this server. No API key. An answer takes a few minutes, and "
+                           "one question runs at a time, so you may have to wait for another visitor.")
         {"Ask": ask_page, "Files": files_page, "History": history_page}[page](sample_ids)
     except (RuntimeError, httpx.HTTPError) as error:
         st.error(str(error) or "The research backend did not answer. Reload the page.")

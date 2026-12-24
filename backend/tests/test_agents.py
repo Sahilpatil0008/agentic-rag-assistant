@@ -4,7 +4,7 @@ import pytest
 
 from app.agents import writer
 from app.agents.grader import grade, grounded_finding
-from app.agents.planner import SubQuestion, decompose, resolve_dependencies
+from app.agents.planner import SubQuestion, decompose, needs_steps, resolve_dependencies
 from app.agents.prompts import evidence_block
 from app.core.errors import BudgetExceeded, ModelOutputError, ModelUnavailable
 from app.services.llm import OllamaClient
@@ -200,3 +200,15 @@ def test_a_placeholder_finding_is_replaced_by_the_database_row():
     passage = {"source_type": "document", "text": "Priya Nair manages the North region.", "meta": {}}
     assert grounded_finding("text", [passage]) == ""
     assert grounded_finding("Priya Nair", [passage]) == "Priya Nair"
+
+
+@pytest.mark.parametrize(("question", "expected"), [
+    ("Which supplier is cheapest, and who is the contact there?", True),
+    ("Who runs the warehouse with the lowest stock?", True),
+    ("Which region sold the most units?", False),
+    ("Which product is cheapest, and how much does it cost?", False),
+    ("What is the return period for furniture?", False),
+    ("What are the pros and cons of vector search?", False),
+])
+def test_questions_that_need_steps_are_recognised(question, expected):
+    assert needs_steps(question) is expected

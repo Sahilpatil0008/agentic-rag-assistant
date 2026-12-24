@@ -1,4 +1,5 @@
 """Question classifier, research planner and query decomposer."""
+import re
 from typing import Literal
 
 from pydantic import BaseModel, Field, create_model
@@ -15,6 +16,27 @@ class SubQuestion(BaseModel):
     expected_evidence: str = ""
     source: str
     depends_on: list[int] = Field(default_factory=list)
+
+
+_SECOND_QUESTION = re.compile(r"[,;]?\s+and\s+(?:in |at |by |for |to )?(who|whom|whose|what|when|where|why|which|how)\b",
+                              re.I)
+
+
+_DESCRIBED = re.compile(r"\bthe\s+(?:[\w-]+\s+){1,4}?(?:that|which|with|who)\s.*?"
+                        r"\b(?:most|least|fewest|highest|lowest|largest|smallest|biggest|best|worst)\b", re.I)
+
+
+def needs_steps(question: str) -> bool:
+    """True when the wording itself shows two lookups. Small models often classify these as one.
+
+    Either a second question follows ("Which region ..., and who ...?"), or the subject must be found first ("Who
+    manages the region with the most ...?").
+    """
+    second = _SECOND_QUESTION.search(question)
+    # "and how many" usually asks for the number behind the same ranking, which one query returns.
+    if second and not re.match(r"\s*(many|much)\b", question[second.end():], re.I):
+        return True
+    return bool(_DESCRIBED.search(question))
 
 
 def _source_type(available: list[str]):

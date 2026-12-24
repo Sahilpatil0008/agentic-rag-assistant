@@ -28,7 +28,8 @@ async def classifier(state: ResearchState, runtime: Ctx) -> dict:
         try:
             result = await planning.classify(ctx, question, state["catalog"], state.get("history", []), preview)
             standalone = getattr(result, "full_question", "").strip() or question
-            multi, source, reason = result.multi_hop, result.source, result.analysis
+            source, reason = result.source, result.analysis
+            multi = result.multi_hop or planning.needs_steps(standalone)
         except (BudgetExceeded, ModelOutputError) as exc:
             standalone, multi, source = question, False, next(iter(state["catalog"]))
             reason = f"Used direct retrieval: {exc}"
