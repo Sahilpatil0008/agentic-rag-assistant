@@ -32,13 +32,18 @@ jobs:
           HF_TOKEN: ${{ secrets.HF_TOKEN }}
           SPACE_NAME: ${{ inputs.space_name }}
         run: |
-          HF_TOKEN="$(printf %s "$HF_TOKEN" | tr -d '[:space:]')"  # a pasted token often brings a line break along
           if [ -z "$HF_TOKEN" ]; then
             echo "::error::Add the repository secret HF_TOKEN first (Settings > Secrets and variables > Actions)."
             exit 1
           fi
-          if [[ "$HF_TOKEN" != hf_* ]]; then
-            echo "::error::HF_TOKEN is not a Hugging Face access token. Those start with hf_. Copy the token itself, not its name."
+          case "$HF_TOKEN" in
+            *ghp_*|*github_pat_*) echo "::error::HF_TOKEN holds a GitHub token. It needs a Hugging Face token."; exit 1 ;;
+          esac
+          # Use only the token itself, in case quotes, spaces or "HF_TOKEN=" were pasted with it.
+          HF_TOKEN="$(grep -oE 'hf_[A-Za-z0-9_]{20,}' <<< "$HF_TOKEN" | head -n 1 || true)"
+          if [ -z "$HF_TOKEN" ]; then
+            echo "::error::HF_TOKEN does not contain a Hugging Face access token. Those start with hf_. Copy the token itself, not its name."
             exit 1
           fi
+          echo "::add-mask::$HF_TOKEN"
           python deploy/huggingface/deploy.py --name "$SPACE_NAME"
