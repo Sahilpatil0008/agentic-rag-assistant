@@ -11,7 +11,7 @@ flowchart LR
   G -- chat, embeddings --> O[(Ollama, local models)]
   DS --> P[(PostgreSQL + pgvector or SQLite)]
   DB --> D[(datasets.db, read-only)]
-  WS --> I[SearXNG, DuckDuckGo or Wikipedia]
+  WS --> I[SearXNG, DuckDuckGo, Wikipedia, Bing or news feeds]
   RM --> P
   RM --> C[(checkpoints.db)]
 ```

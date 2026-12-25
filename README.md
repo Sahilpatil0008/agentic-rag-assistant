@@ -73,7 +73,7 @@ projects" shows the matching sections of a file, for example of a resume. The
 
 | Fast engine, 2 CPU threads, 25 December 2026 | Correct | Average time |
 |---|---|---|
-| The same 36 questions as below | 94.4% | 1.2 s |
+| The same 36 questions as below | 94.4% | 2.5 s |
 | 24 new questions about two new files, run once | 75% | 0.6 s |
 
 The rules were tuned on the 36 questions, so **the second row is the better guide for your own files**. Of its 6 misses, 4
@@ -114,7 +114,8 @@ Repeat it with `evaluation/scripts/run_eval.sh`. The full output is in `evaluati
 ## Privacy and safety
 
 - Files, questions and answers stay on your machine. Web search is off by default. When you turn it on for a question,
-  the search query goes to DuckDuckGo or Wikipedia (or your own SearXNG) and the result pages are downloaded.
+  the search query goes to DuckDuckGo, Wikipedia or Bing (or your own SearXNG) and the result pages are downloaded. The
+  fast engine also asks Google News and Bing News when a question is about news or a certain day.
 - Retrieved text is treated as untrusted data. It is sanitised, fenced off in the prompt, and can never trigger a tool.
 - Generated SQL is parsed and restricted to one `SELECT` over known tables, then runs on a read-only connection with a
   time limit.
@@ -168,5 +169,5 @@ More: [architecture](docs/architecture.md) · [workflow](docs/workflow.md) · [d
 
 - A 4-billion-parameter model makes mistakes on subtle reasoning. The verifier catches many of them, not all.
 - Scanned PDFs need OCR first.
-- DuckDuckGo has no official free API and may rate-limit you. Use the bundled SearXNG for regular web research.
+- The search services have no official free API and may rate-limit you. Use the bundled SearXNG for regular web research.
 - The app runs as one process for one person or a small trusted team.

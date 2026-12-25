@@ -8,7 +8,7 @@ import { Button } from "./ui";
 const SOURCES: { id: Source; label: string; icon: typeof Globe; hint: string }[] = [
   { id: "documents", label: "Documents", icon: FileText, hint: "Search the text of your files" },
   { id: "database", label: "Database", icon: Database, hint: "Run read-only SQL on tables found in your files" },
-  { id: "web", label: "Web", icon: Globe, hint: "Sends search queries to DuckDuckGo or Wikipedia. Everything else stays on this machine." },
+  { id: "web", label: "Web", icon: Globe, hint: "Sends search queries to search services such as DuckDuckGo, Google News, Bing and Wikipedia. Everything else stays on this machine." },
 ];
 
 export default function Composer({ onSubmit, busy, placeholder, compact, initial = "", button = "Research", showSources = true }: {

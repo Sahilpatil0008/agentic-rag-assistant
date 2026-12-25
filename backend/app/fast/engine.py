@@ -8,7 +8,7 @@ import math
 import re
 import uuid
 from dataclasses import dataclass, field
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from string import ascii_lowercase
 
 from sqlalchemy import select
@@ -17,7 +17,7 @@ from app.agents.grader import source_reliability
 from app.core.errors import ToolError
 from app.database.models import Document, DocumentChunk
 from app.database.session import SessionLocal
-from app.fast import documents, tables
+from app.fast import current, documents, tables
 from app.fast.questions import PRIVATE, Lookup, fill, follow_up, plain, split
 from app.retrieval.nlp import content_tokens, stem
 from app.retrieval.search import term_coverage
@@ -25,7 +25,7 @@ from app.services.llm import ollama as models
 from app.services.run_context import RunContext
 from app.tools.database_query import load_datasets
 from app.tools.document_search import document_search
-from app.tools.web_search import web_search
+from app.tools.web_search import published_day, web_search
 
 LABEL = {"documents": "document search", "database": "database query", "web": "web search"}
 NODE = {"documents": "document_retriever", "database": "database_retriever", "web": "web_retriever"}
@@ -82,7 +82,9 @@ def _edits(word: str) -> set[str]:
 
 async def _correct_spelling(question: str, datasets: list[dict], document_ids: list[str] | None) -> str:
     """Correct words that are one typing mistake away from a real one. A reader takes "furnitur" for something else."""
-    suspects = [w for w in re.findall(r"\b[A-Za-z]{3,}\b", question) if not models.word_rank(w) and not w.isupper()]
+    # Names such as India are only known with a capital letter, but many people type them without.
+    suspects = [w for w in re.findall(r"\b[A-Za-z]{3,}\b", question)
+                if not w.isupper() and not models.word_rank(w) and not models.word_rank(w.capitalize())]
     if not suspects:
         return question
     query = select(DocumentChunk.text).limit(1000)
@@ -96,7 +98,8 @@ async def _correct_spelling(question: str, datasets: list[dict], document_ids: l
     in_files = set(re.findall(r"[a-z]+", " ".join(texts).lower().replace("_", " ")))
     stems = {stem(w) for w in in_files}
     for word in (w for w in suspects if w.lower() not in in_files | tables.QUESTION_WORDS):
-        options = [w for w in _edits(word.lower()) if w in in_files or models.word_rank(w)]
+        # A short word that nothing knows is more likely a name than a mistake.
+        options = [w for w in _edits(word.lower()) if w in in_files or len(word) > 5 and models.word_rank(w)]
         if options:
             # Prefer words from the files, then common words.
             better = min(options, key=lambda w: (w not in in_files, stem(w) not in stems, models.word_rank(w) or 10**6))
@@ -107,7 +110,7 @@ async def _correct_spelling(question: str, datasets: list[dict], document_ids: l
 async def _periods_missing(question: str, item: dict) -> str:
     """A year or quarter that the source never mentions means the passage is about another period."""
     asked = set(re.findall(r"\b(?:19|20)\d\d\b|\bq[1-4]\b", question.lower()))
-    text = f"{item['source_name']} {item['text']}".lower().replace("_", " ")
+    text = f"{item['source_name']} {item['text']} {item['meta'].get('published') or ''}".lower().replace("_", " ")
     missing = {p for p in asked if not re.search(rf"\b{p}\b", text)}
     if missing and item["source_type"] == "document":
         async with SessionLocal() as db:
@@ -175,6 +178,56 @@ async def _whole(request: documents.Request, question: str, datasets: list[dict]
                     for line in documents.section_lines(section)], request.sections[0][1].title)
 
 
+async def _from_web(ctx: RunContext, question: str, state: dict) -> Found:
+    """Search the internet. A question about one day only accepts results that are about that day."""
+    day = state.get("day")
+    explain = documents.EXPLAIN.search(question) or current.HEADLINES.search(question)
+    news = bool(day or current.NEWS.search(question))
+    items, _ = await web_search(current.query(question), 20 if news else ctx.limits.top_k, news=news, day=day)
+    if day:
+        near = {day, day + timedelta(days=1)}
+        items = [i for i in items if current.mentions(f"{i['source_name']} {i['text']} {i['meta']['snippet']}", day)
+                 or published_day(i["meta"]["published"]) in near]
+        if not items:
+            return Found(missing=f"The search found nothing about {current.written(day)}.")
+    topic = current.subject(question, day)
+    if news:  # "India vs Australia" must not be answered with another match of the same day
+        items = [i for i in items if current.is_about(topic, f"{i['source_name']} {i['text']}")]
+    found = Found(items[:ctx.limits.top_k]) if explain else await _read(ctx, question, items[:ctx.limits.top_k])
+    if found.best or not (explain or news):
+        return found
+    # The sentences or headlines closest to the subject. Those that say how something ended come first.
+    owner: dict[str, dict] = {}
+    for item in items:
+        if current.is_about(topic, f"{item['source_name']} {item['text']}"):
+            headline = item["meta"]["provider"].endswith("News") and item["meta"]["snippet"] == item["text"]
+            lines = [item["text"]] if headline else documents.prose(item["text"])
+            for text in lines or [" ".join(item["text"].split()[:45])]:
+                if "?" not in text:
+                    owner.setdefault(text, item)
+    if news and current.ASKS_RESULT.search(question):
+        owner = {text: item for text, item in owner.items() if current.RESULT.search(text)}
+    if not owner:
+        return found
+    texts = list(owner)[:80]
+    vectors = await models.embed(texts)
+    wanted = (await models.embed([current.query(question)], query=True))[0]
+
+    def value(n: int) -> float:
+        if not news:
+            return float(vectors[n] @ wanted)
+        reported = 0.1 if owner[texts[n]]["meta"]["published"] else 0
+        return float(vectors[n] @ wanted) + reported + 0.15 * bool(current.RESULT.search(texts[n]))
+    score = {n: value(n) for n in range(len(texts))}
+    if any(not current.FILLER.search(t) for t in texts):
+        score = {n: s for n, s in score.items() if not (news and current.FILLER.search(texts[n]))}
+    picked: list[int] = []
+    for n in sorted(score, key=lambda n: -score[n]):
+        if len(picked) < 4 and all(float(vectors[n] @ vectors[m]) < 0.9 for m in picked):
+            picked.append(n)
+    return _quoted([(texts[n], owner[texts[n]]) for n in picked], current.query(question))
+
+
 async def _search(ctx: RunContext, source: str, question: str, context: str, state: dict, prepared) -> Found:
     if source == "database":
         if not prepared:
@@ -182,7 +235,7 @@ async def _search(ctx: RunContext, source: str, question: str, context: str, sta
         item, short, sentences = prepared
         return Found([item], item, short, sentences, item["retrieval_score"])
     if source == "web":
-        items, _ = await web_search(plain(question), ctx.limits.top_k)
+        return await _from_web(ctx, question, state)
     else:
         items = await document_search(plain(question), ctx.limits.top_k, state.get("document_ids"))
     return await _read(ctx, question, items)
@@ -224,6 +277,10 @@ async def run_fast(ctx: RunContext, state: dict) -> dict:
     async with ctx.step("classifier", "Reading the question") as step:
         question = await _correct_spelling(state["question"], datasets, state.get("document_ids"))
         question = follow_up(question, state.get("history") or [])
+        day = None
+        if "web" in enabled and not PRIVATE.search(question):
+            question, day = current.with_date(question, datetime.now(UTC).date())
+        state = state | {"day": day}
         files = await documents.load(state.get("document_ids")) if "documents" in enabled else []
         whole = documents.understand(question, files)
         lookups = [Lookup(question)] if whole else split(question, ctx.limits.max_sub_questions)
@@ -240,6 +297,7 @@ async def run_fast(ctx: RunContext, state: dict) -> dict:
 
     results: list[Found] = []
     stopped = ""
+    unreachable = False
     for lookup, task in zip(lookups, tasks, strict=True):
         i = task["index"]
         found, tried = Found(), []
@@ -267,6 +325,8 @@ async def run_fast(ctx: RunContext, state: dict) -> dict:
                 order = [s for s in order if s != "web"]
             if request and request.kind != "topic":
                 order = ["documents"]  # it is about a file here, so the internet cannot help
+            elif "web" in order and not prepared and (day or current.NEWS.search(task["question"])):
+                order.insert(0, "web")
             order = list(dict.fromkeys(order)) or enabled[:1]
             task["source"], task["query"] = order[0], task["question"]
             step.update(f"Selected {LABEL[order[0]]}", source=order[0], query=task["question"])
@@ -289,6 +349,7 @@ async def run_fast(ctx: RunContext, state: dict) -> dict:
                                 f"From {names}" if names else "Nothing matched")
                 except ToolError as exc:
                     found = Found(missing=str(exc))
+                    unreachable = unreachable or source == "web"
                     step.update("The search failed", status="error", detail=str(exc), evidence_count=0)
             tried.append(found)
             async with ctx.step("grader", "Grading evidence", task=i, source=source,
@@ -343,6 +404,10 @@ async def run_fast(ctx: RunContext, state: dict) -> dict:
     answer = lines[0] if len(lines) == 1 else "\n".join(f"- {line}" for line in lines)
     if not kept:
         answer = NOT_FOUND
+        if unreachable:
+            answer += " The web search did not respond, so it may be worth asking again in a few minutes."
+        elif "web" not in enabled and any(p.search(question) for p in (current.NEWS, current.RELATIVE)):
+            answer += " Turn on Web to look on the internet as well."
     elif open_questions:
         answer += "\n\nNot found in the sources: " + " ".join(open_questions)
     return {"answer": answer, "evidence": evidence, "rejected": [], "tasks": tasks, "stopped": stopped,

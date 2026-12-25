@@ -44,7 +44,8 @@ async def system() -> dict:
     return {"engine": settings.engine, "models": await _models(),
             "reranker": {"name": settings.reranker_model, "status": reranker.status},
             "database": "PostgreSQL + pgvector" if settings.is_postgres else "SQLite",
-            "web_search": "SearXNG, DuckDuckGo, Wikipedia" if settings.searxng_url else "DuckDuckGo, Wikipedia",
+            "web_search": ("SearXNG, " if settings.searxng_url else "") + "DuckDuckGo, Wikipedia, Bing"
+            + (", Google News" if settings.engine == "fast" else ""),
             "limits": Limits().model_dump(), "evidence_threshold": settings.evidence_threshold,
             "chunk_size": settings.chunk_size, "chunk_overlap": settings.chunk_overlap,
             "max_document_mb": settings.max_document_mb}
