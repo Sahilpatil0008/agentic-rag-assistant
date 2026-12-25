@@ -1,4 +1,7 @@
 """FastAPI application."""
+import base64
+import binascii
+import hmac
 import time
 import uuid
 from contextlib import asynccontextmanager
@@ -43,6 +46,26 @@ async def reject_cross_site_writes(request: Request, call_next):
     if request.method not in ("GET", "HEAD", "OPTIONS") and origin and origin not in ORIGINS \
             and urlsplit(origin).netloc != request.headers.get("host"):
         return JSONResponse({"detail": "Requests from other web sites are not allowed."}, status_code=403)
+    return await call_next(request)
+
+
+def has_password(header: str) -> bool:
+    """Check an HTTP Basic header. Any user name is accepted, because there are no accounts."""
+    scheme, _, encoded = header.partition(" ")
+    try:
+        _, _, given = base64.b64decode(encoded, validate=True).partition(b":")
+    except (binascii.Error, ValueError):
+        return False
+    return scheme.lower() == "basic" and hmac.compare_digest(given, settings.share_password.encode())
+
+
+@app.middleware("http")
+async def require_password(request: Request, call_next):
+    """Protect everything while the app is shared. Requests from this computer are included, because a tunnel's
+    visitors also arrive from localhost."""
+    if settings.share_password and not has_password(request.headers.get("authorization", "")):
+        return JSONResponse({"detail": "Enter the password."}, status_code=401,
+                            headers={"WWW-Authenticate": 'Basic realm="Research Assistant", charset="UTF-8"'})
     return await call_next(request)
 
 

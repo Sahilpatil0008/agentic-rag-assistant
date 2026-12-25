@@ -102,7 +102,30 @@ the files again.
 
 ## Sharing it with other people
 
-The app has no accounts. Anyone who can open it can read every file and run. To share it:
+The app has no accounts. Anyone who can open it can read, add and delete every file and run.
+
+### Public link from your own computer
+
+Install `cloudflared` once: `winget install --id Cloudflare.cloudflared` on Windows, `brew install cloudflared` on macOS, or
+[a package for Linux](https://developers.cloudflare.com/cloudflare-one/connections/connect-networks/downloads/). No account is
+needed. Then, in a new terminal:
+
+```bash
+python run.py --share
+```
+
+It prints a public address and a password. Keep the window open and the computer awake. To stop sharing, press Ctrl+C.
+
+- The address changes at every start. Set `SHARE_PASSWORD` in `.env` (12 characters or more) to keep the same password.
+- Traffic passes through Cloudflare, which decrypts it on the way. Cloudflare offers these links for testing, without an
+  uptime guarantee.
+- The free link holds back live events, so progress appears every few seconds and the answer arrives in one piece.
+- One question runs at a time. Others wait in line.
+- Model downloads are switched off while the app is shared.
+- If no address appears, look for a `config.yml` or `config.yaml` in the `.cloudflared` folder of your user account.
+  Cloudflare does not allow these links while it exists.
+
+### Your own server
 
 1. Keep the port bound to `127.0.0.1`.
 2. Put a reverse proxy with TLS and sign-in in front, such as Caddy or nginx with oauth2-proxy.
@@ -120,7 +143,7 @@ because uploaded tables are in `app-data` and everything else is in `db-data`.
 | --- | --- |
 | "Cannot use Ollama" | Start Ollama. In Docker, check `docker compose logs ollama`. |
 | "Missing local model(s)" | Download it under Settings, or run the `ollama pull` command in the message |
-| Very slow answers | Pick `qwen3:1.7b` in Settings, lower "Passages per search", or use a GPU |
+| Very slow answers | Lower "Passages per search" in Settings, or use a GPU |
 | Reranker "unavailable" | The one-time download from Hugging Face failed. Search still works with fused scores. |
 | "Invalid host header" | Add the host name you use to `ALLOWED_HOSTS` |
 | "No text found" | The PDF is a scan. Run OCR first, for example with OCRmyPDF. |

@@ -73,7 +73,10 @@ async def get_run(run_id: str, db: AsyncSession = Depends(get_db)):
     siblings = await db.scalars(select(ResearchRun).where(ResearchRun.session_id == run.session_id)
                                 .order_by(ResearchRun.created_at))
     out = RunDetail.model_validate(run)
+    live = manager.live.get(run_id)
     out.trace = await _trace(db, run_id)
+    if live and live.current and live.current["step"] > max((t["step"] for t in out.trace), default=0):
+        out.trace.append(live.current)
     out.session_runs = [SessionRun(id=s.id, question=s.question, status=s.status) for s in siblings]
     return out
 

@@ -14,6 +14,8 @@ class Settings(BaseSettings):
     cors_origins: str = "http://localhost:5173,http://127.0.0.1:5173"
     # Host names this server answers to. Blocks DNS-rebinding attacks from web pages. "*" turns the check off.
     allowed_hosts: str = "localhost,127.0.0.1"
+    # When set, every page and request needs this password. `python run.py --share` sets it.
+    share_password: str = ""
     # The built web app. When it exists the API serves it, so one process is enough for local use.
     frontend_dist: Path = BACKEND_DIR.parent / "frontend" / "dist"
 

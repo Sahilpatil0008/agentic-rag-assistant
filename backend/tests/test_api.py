@@ -5,6 +5,7 @@ import json
 
 import pytest
 
+from app.core.config import settings
 from app.services.runs import manager
 
 
@@ -268,3 +269,15 @@ async def test_evaluation_and_analytics(client, samples, llm):
     overview = (await client.get("/api/analytics/overview")).json()
     assert overview["total_requests"] >= 1 and overview["estimated_cost_usd"] == 0
     assert all("insuff" not in h["question"] for h in overview["history"])
+
+
+async def test_a_shared_app_needs_the_password_everywhere(client, monkeypatch):
+    monkeypatch.setattr(settings, "share_password", "a-long-password")
+    for path in ("/", "/api/health", "/api/documents", "/api/research", "/docs", "/openapi.json"):
+        res = await client.get(path)
+        assert res.status_code == 401 and res.headers["www-authenticate"].startswith("Basic"), path
+    for header in ("Basic !!!", "Basic", "Bearer a-long-password", "Basic YTpiYWQ="):
+        assert (await client.get("/api/health", headers={"Authorization": header})).status_code == 401
+    assert (await client.get("/api/health", auth=("guest", "a-long-password"))).status_code == 200
+    res = await client.post("/api/system/models/pull", json={"model": "x"}, auth=("guest", "a-long-password"))
+    assert res.status_code == 403

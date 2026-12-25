@@ -30,6 +30,15 @@ python run.py
 The first start installs packages and downloads about 2.8 GB of models. Then open <http://localhost:8000>, choose
 **Load samples**, and try one of the example questions.
 
+### Share it with a public link
+
+```bash
+python run.py --share
+```
+
+This prints a temporary public address and a password. The models and your files stay on this computer. It needs the free
+program `cloudflared`; see [docs/deployment.md](docs/deployment.md#sharing-it-with-other-people).
+
 ### With Docker instead
 
 This runs PostgreSQL with pgvector, Ollama and the app. Nothing else needs to be installed.
@@ -48,7 +57,8 @@ See [docs/deployment.md](docs/deployment.md) for GPU use, private web search, sh
 | Embeddings | `nomic-embed-text` | 0.3 GB | Apache 2.0 |
 | Reranking (optional) | `ms-marco-MiniLM-L-6-v2`, runs inside the app | 0.1 GB | Apache 2.0 |
 
-Any Ollama chat model can be selected in Settings. Larger models reason better and `qwen3:1.7b` is faster.
+Any Ollama chat model can be selected in Settings. Larger models reason better. Avoid
+smaller ones such as `qwen3:1.7b`: it was faster in our tests but gave wrong answers with confidence.
 
 **Speed.** On a 4-core CPU without a GPU, answers took between 30 seconds and 2 minutes. A GPU or an Apple silicon Mac
 is much faster. Each run shows its own timing.
@@ -92,8 +102,8 @@ Repeat it with `evaluation/scripts/run_eval.sh`. The full output is in `evaluati
 - Retrieved text is treated as untrusted data. It is sanitised, fenced off in the prompt, and can never trigger a tool.
 - Generated SQL is parsed and restricted to one `SELECT` over known tables, then runs on a read-only connection with a
   time limit.
-- There is no login. The app listens on this computer only and refuses requests from other web sites. Put it behind an
-  authenticating proxy before sharing it.
+- There are no accounts. The app listens on this computer only and refuses requests from other web sites. `--share` adds
+  one password for everyone; people who have it can see, add and delete all files.
 
 ## Develop
 

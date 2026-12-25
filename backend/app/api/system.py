@@ -1,5 +1,5 @@
 """Health, model status and model downloads."""
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -51,6 +51,8 @@ async def system() -> dict:
 @router.post("/system/models/pull")
 async def pull_model(req: PullRequest):
     """Download a model through the local Ollama server, streaming progress."""
+    if settings.share_password:
+        raise HTTPException(403, "Model downloads are off while the app is shared.")
     async def events():
         try:
             async for p in ollama.pull(req.model):
