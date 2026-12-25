@@ -1,5 +1,5 @@
 import { lazy, Suspense } from "react";
-import { BrowserRouter, Route, Routes } from "react-router-dom";
+import { BrowserRouter, HashRouter, Route, Routes } from "react-router-dom";
 import { PreferencesProvider } from "./context/PreferencesContext";
 import AppLayout from "./layouts/AppLayout";
 import ComparePage from "./pages/ComparePage";
@@ -9,13 +9,16 @@ import KnowledgePage from "./pages/KnowledgePage";
 import NotFoundPage from "./pages/NotFoundPage";
 import RunPage from "./pages/RunPage";
 import SettingsPage from "./pages/SettingsPage";
+import { embedded } from "./services/transport";
 
 const AnalyticsPage = lazy(() => import("./pages/AnalyticsPage"));
+
+const Router = embedded ? HashRouter : BrowserRouter;
 
 export default function App() {
   return (
     <PreferencesProvider>
-      <BrowserRouter>
+      <Router>
         <Routes>
           <Route element={<AppLayout />}>
             <Route index element={<HomePage />} />
@@ -28,7 +31,7 @@ export default function App() {
             <Route path="*" element={<NotFoundPage />} />
           </Route>
         </Routes>
-      </BrowserRouter>
+      </Router>
     </PreferencesProvider>
   );
 }

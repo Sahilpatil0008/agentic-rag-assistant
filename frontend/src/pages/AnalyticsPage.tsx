@@ -4,6 +4,7 @@ import { Bar, BarChart, CartesianGrid, Legend, ResponsiveContainer, Tooltip, XAx
 import { Badge, Button, Card, Empty, Notice, PageHeader } from "../components/ui";
 import { useAsync } from "../hooks/useAsync";
 import { api } from "../services/api";
+import { embedded } from "../services/transport";
 import type { SystemScore } from "../types";
 import { SOURCE_COLOR, SOURCE_LABEL, duration, number, percent, plural, when } from "../utils/format";
 
@@ -69,6 +70,7 @@ function Section({ title, children, actions }: { title: string; children: ReactN
 
 export default function AnalyticsPage() {
   const overview = useAsync(api.overview);
+  const system = useAsync(api.system);
   const evaluation = useAsync(api.evaluation, [], (e) => e.evaluation?.status === "running", 4000);
   const job = evaluation.data?.evaluation;
   const comparison = useAsync(api.comparison, [job?.completed, job?.status]);
@@ -80,12 +82,12 @@ export default function AnalyticsPage() {
   const categories = Object.keys({ ...agentic?.by_category, ...baseline?.by_category });
   const both = [{ key: "agentic", name: "Agentic RAG", color: AGENT }, { key: "baseline", name: "Baseline", color: BASE }].filter((s) => comparison.data?.systems[s.key as "agentic"]);
   const act = async (work: () => Promise<unknown>) => { setError(""); try { await work(); evaluation.reload(); } catch (e) { setError((e as Error).message); } };
-  const seconds = (ms?: number | null) => (ms == null ? null : Math.round(ms / 1000));
+  const seconds = (ms?: number | null) => (ms == null ? null : Math.round(ms / 100) / 10);
   const single = (color: string, name: string) => [{ key: "value", name, color }];
 
   return (
     <>
-      <PageHeader title="Analytics">Calculated from the runs stored on this machine.</PageHeader>
+      <PageHeader title="Analytics">{embedded ? "Calculated from your questions in this browser." : "Calculated from the runs stored on this machine."}</PageHeader>
       {(overview.error || error) && <Notice>{overview.error || error}</Notice>}
       {o && (
         <div className="grid grid-cols-2 gap-px overflow-hidden rounded-xl border bg-line md:grid-cols-4">
@@ -104,7 +106,7 @@ export default function AnalyticsPage() {
           </div>
         </Section>
       )}
-      <Section title="Agentic RAG and baseline" actions={
+{system.data?.engine === "full" && <Section title="Agentic RAG and baseline" actions={
         <div className="flex flex-wrap items-center gap-3">
           <label className="flex items-center gap-2 text-sm text-muted"><input type="checkbox" className="size-4 accent-(--accent)" checked={web} disabled={running} onChange={(e) => setWeb(e.target.checked)} /> Include web questions</label>
           {running ? <Button variant="danger" size="sm" onClick={() => act(api.stopEvaluation)}>Stop evaluation</Button> : <Button size="sm" onClick={() => act(() => api.evaluate({ system: "both", web }))}>Run evaluation</Button>}
@@ -132,7 +134,7 @@ export default function AnalyticsPage() {
               <tbody>{evaluation.data.results.map((r) => <tr key={r.question_id + r.system}><td className="min-w-64">{r.run_id ? <Link to={`/runs/${r.run_id}`} className="hover:text-accent">{r.question}</Link> : r.question}</td><td>{CATEGORY[r.category]}</td><td>{r.system === "agentic" ? "Agentic" : "Baseline"}</td><td><Badge tone={r.accuracy === 1 ? "good" : r.accuracy > 0 ? "warn" : "bad"}>{percent(r.accuracy)}</Badge></td><td>{duration(r.latency_ms)}</td><td>{r.retries}</td></tr>)}</tbody>
             </table></Card></details>
         )}
-      </Section>
+      </Section>}
     </>
   );
 }

@@ -48,6 +48,8 @@ async def _trace(db: AsyncSession, run_id: str) -> list[dict]:
 async def start_research(req: ResearchRequest):
     """Start a run in the background. Follow it at `/api/research/{run_id}/stream`."""
     await ollama.ensure_ready(req.options.model)
+    if settings.engine == "fast" and req.system == "baseline":
+        raise HTTPException(409, "The comparison needs the full engine.")
     options = req.options.model_dump()
     if req.system == "baseline":
         options["sources"] = ["documents"]
@@ -60,8 +62,11 @@ async def start_research(req: ResearchRequest):
 
 @router.get("", response_model=list[RunSummary])
 async def list_runs(db: AsyncSession = Depends(get_db), q: str = Query("", max_length=200),
-                    limit: int = Query(50, ge=1, le=200), offset: int = Query(0, ge=0)):
+                    limit: int = Query(50, ge=1, le=200), offset: int = Query(0, ge=0),
+                    ids: list[str] | None = Query(None, description="Only these runs.")):
     query = select(ResearchRun).where(ResearchRun.is_evaluation.is_(False))
+    if ids is not None:
+        query = query.where(ResearchRun.id.in_(ids))
     if q.strip():
         query = query.where(ResearchRun.question.icontains(q.strip(), autoescape=True))
     return list(await db.scalars(query.order_by(ResearchRun.created_at.desc()).limit(limit).offset(offset)))

@@ -1,4 +1,5 @@
 import type { Comparison, Dataset, DocumentDetail, DocumentItem, EvaluationState, Overview, ResearchOptions, RunDetail, RunSummary, System, SystemInfo } from "../types";
+import { send } from "./transport";
 
 export class ApiError extends Error {
   constructor(message: string, public status: number) { super(message); }
@@ -7,7 +8,7 @@ export class ApiError extends Error {
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
   let res: Response;
   try {
-    res = await fetch(`/api${path}`, init);
+    res = await send(`/api${path}`, init);
   } catch {
     throw new ApiError("Cannot reach the backend. Check that it is running.", 0);
   }

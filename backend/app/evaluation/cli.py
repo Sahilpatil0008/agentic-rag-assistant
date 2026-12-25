@@ -12,10 +12,13 @@ from app.database.session import SessionLocal
 from app.evaluation import evaluator
 from app.evaluation.report import FIELDS, summarise
 from app.services.lifecycle import running_app
+from app.services.llm import ollama
 
 
 async def main(args: argparse.Namespace) -> None:
     async with running_app():
+        if settings.engine == "fast":
+            await asyncio.to_thread(ollama.wait, 300)
         ev = await evaluator.start(args.system, args.category, args.ids or None, args.limit, args.web)
         print(f"Evaluation {ev.id}: {ev.total} runs, skipped {ev.skipped or 'none'}", flush=True)
         done = 0

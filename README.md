@@ -63,6 +63,21 @@ smaller ones such as `qwen3:1.7b`: it was faster in our tests but gave wrong ans
 **Speed.** On a 4-core CPU without a GPU, answers took between 30 seconds and 2 minutes. A GPU or an Apple silicon Mac
 is much faster. Each run shows its own timing.
 
+### Fast engine
+
+Set `ENGINE=fast` in `.env` for a server that is too small for a language model. Two small models run inside the app
+(`roberta-base-squad2`, CC BY 4.0, finds the answer in a passage; `nomic-embed-text-v1.5` searches), and Ollama is not
+needed. Answers are quoted sentences and calculated numbers, never written text. The
+[Streamlit version](docs/deployment.md#streamlit-community-cloud) uses it.
+
+| Fast engine, 2 CPU threads, 25 December 2026 | Correct | Average time |
+|---|---|---|
+| The same 36 questions as below | 94.4% | 1.3 s |
+| 24 new questions about two new files, run once | 75% | 0.6 s |
+
+The rules were tuned on the 36 questions, so **the second row is the better guide for your own files**. Of its 6 misses, 4
+said that there was no answer, and 2 quoted a sentence that does not answer the question.
+
 ## Results
 
 Measured on 23 December 2026 with the 36 questions in `evaluation/datasets`, `qwen3:4b-instruct`, the reranker on, and a
@@ -131,6 +146,7 @@ To run the same tests on PostgreSQL, set `TEST_DATABASE_URL=postgresql+asyncpg:/
 
 ```
 backend/app/
+  fast/         the fast engine: question splitting, tables to SQL, reader model
   agents/       planner, SQL writer, grader, answer writer and verifier, prompts
   graph/        LangGraph state, nodes and wiring
   tools/        document search, database query, web search

@@ -43,24 +43,30 @@ docker compose --profile search up --build -d
 
 ## Streamlit Community Cloud
 
-> **Demo only: do not rely on its answers.** The free plan has too little memory for the normal model. The compressed one
-> used here fully answered 3 of 6 test questions, gave wrong answers to 2 of them, and took almost 5 minutes per question
-> on 2 CPU cores. The normal model scored 95.8% on all 36 questions.
-
-Free, and needs neither a token nor an API key. `deploy/streamlit` is a small web page that starts Ollama and the same
-backend on Streamlit's server.
+Free, and needs neither a token nor an API key. It shows the same web page as the normal app, but runs the **fast
+engine**: two small trained models find the sentence that answers a question, and rules turn table questions into checked
+SQL. Answers take seconds on Streamlit's shared processor, where the normal language model needed minutes.
 
 1. Sign in at <https://share.streamlit.io> with GitHub and choose **Create app**, then deploy from GitHub.
 2. Set the repository to your copy of this project, the branch to `main` and the main file to `deploy/streamlit/app.py`.
 3. Under **Advanced settings**, choose Python 3.12. Leave the secrets empty. Then choose **Deploy**.
 
-Each `git push` to `main` updates the app. The first visit after a restart downloads about 1.8 GB of models.
+Each `git push` to `main` updates the app. The first start downloads about 350 MB of models. The app needs about 1.2 GB of
+memory.
 
-Streamlit limits an app to about 2.7 GB of memory and 2 CPU cores, so this version uses `Qwen3-4B-Instruct` compressed to
-1.6 GB, a shorter context and no reranker. Visitors see only their own uploads and questions on the
-page, but there is no login, and everything is erased when the app restarts. Do not upload confidential files.
+**What the fast engine cannot do.** It quotes sentences and calculates numbers, and writes no text of its own, so it does
+not explain, compare or reason beyond what a source states. See the results in the README before you rely on it.
 
-To try the page on your own computer:
+**Visitors.** There is no login. Each browser sees only its own uploads and questions, and everything is erased when the
+app restarts. Do not upload confidential files.
+
+**After changing the web page**, build it again and commit the result, because Streamlit does not run Node.js:
+
+```bash
+cd frontend && npm ci && npm run build:streamlit
+```
+
+To try it on your own computer:
 
 ```bash
 pip install -r deploy/streamlit/requirements.txt

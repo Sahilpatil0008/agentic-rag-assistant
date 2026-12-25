@@ -1,10 +1,11 @@
 import { useCallback, useEffect, useState } from "react";
 import { api } from "../services/api";
+import { embedded } from "../services/transport";
 import type { RunDetail, TraceStep } from "../types";
 import { isActive } from "../utils/format";
 
 /** Without a live event for this long, ask the server instead. Some tunnels and proxies hold events back. */
-const QUIET_MS = 5000;
+const QUIET_MS = embedded ? 0 : 5000;
 
 /** A run and its live trace. While it executes, steps and answer text arrive over Server-Sent Events. */
 export function useRun(id: string | null) {
@@ -38,7 +39,8 @@ export function useRun(id: string | null) {
         setRun(now);
         setSteps(now.trace);
         if (!isActive(now.status)) { stop(); setDraft(""); }
-      }, 3000);
+      }, embedded ? 700 : 3000);
+      if (embedded) return;  // live events cannot reach a frame inside Streamlit
       source = new EventSource(`/api/research/${id}/stream`);
       source.onopen = () => { setDraft(""); setError(""); };  // the server replays the text so far on reconnect
       source.onerror = () => setError("Connection lost. Reconnecting. The research continues in the background.");

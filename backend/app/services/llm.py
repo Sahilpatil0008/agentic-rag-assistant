@@ -154,4 +154,11 @@ class OllamaClient:
             raise self._unreachable(exc) from exc
 
 
-ollama = OllamaClient()
+def _client():
+    if settings.engine == "fast":
+        from app.fast.models import LocalModels
+        return LocalModels()
+    return OllamaClient()
+
+
+ollama = _client()

@@ -4,6 +4,7 @@ import { Badge, Button, Card, Input, Meter, Notice, PageHeader } from "../compon
 import { usePreferences } from "../context/PreferencesContext";
 import { useAsync } from "../hooks/useAsync";
 import { api, pullModel } from "../services/api";
+import { embedded } from "../services/transport";
 import type { Limits } from "../types";
 import { bytes, number } from "../utils/format";
 
@@ -46,6 +47,7 @@ export default function SettingsPage() {
   const { data: s, error, reload } = useAsync(api.system);
   if (!s) return <><PageHeader title="Settings" />{error && <Notice action={<Button size="sm" onClick={reload}>Try again</Button>}>{error}</Notice>}</>;
   const { models } = s;
+  const fast = s.engine === "fast";
   const choices = models.installed.filter((m) => !m.name.includes("embed"));
   const setLimit = (key: keyof Limits, raw: string, min: number, max: number) => {
     const { [key]: _, ...rest } = prefs.limits;
@@ -55,10 +57,10 @@ export default function SettingsPage() {
     <>
       <PageHeader title="Settings" />
       <div className="grid items-start gap-5 lg:grid-cols-2">
-        <Panel title="Local models" note="Served by Ollama on this machine. No API key is used anywhere.">
+        <Panel title="Local models" note={fast ? "Two small trained models that run inside this app. No API key is used anywhere." : "Served by Ollama on this machine. No API key is used anywhere."}>
           {models.error && <div className="mb-4"><Notice tone="warn" action={<Button size="sm" onClick={reload}>Check again</Button>}>{models.error}</Notice></div>}
           <ul className="divide-y">{models.required.map((m) => <RequiredModel key={m.name} {...m} reachable={models.reachable} onDone={reload} />)}</ul>
-          {choices.length > 0 && (
+          {!fast && choices.length > 0 && (
             <label className="mt-5 block border-t pt-4 text-sm font-medium">Model for research
               <select value={prefs.model ?? ""} onChange={(e) => update({ model: e.target.value || null })} className="mt-1.5 h-10 w-full rounded-lg border border-line-strong bg-surface px-3 text-sm font-normal">
                 <option value="">Default ({models.required[0].name})</option>
@@ -70,7 +72,7 @@ export default function SettingsPage() {
         </Panel>
         <Panel title="Limits for each request" note="Leave a field empty to use the default." action={Object.keys(prefs.limits).length > 0 && <Button size="sm" onClick={() => update({ limits: {} })}>Reset</Button>}>
           <div className="grid gap-4 sm:grid-cols-2">
-            {FIELDS.map((f) => (
+            {FIELDS.filter((f) => !fast || f.key !== "token_budget").map((f) => (
               <label key={f.key} className="text-sm font-medium">{f.label}
                 <Input key={String(prefs.limits[f.key])} type="number" inputMode="numeric" min={f.min} max={f.max} className="mt-1 font-normal" placeholder={number(s.limits[f.key])} defaultValue={prefs.limits[f.key] ?? ""} onBlur={(e) => setLimit(f.key, e.target.value, f.min, f.max)} />
                 <span className="mt-1 block text-xs font-normal text-muted">{f.help}</span>
@@ -84,7 +86,8 @@ export default function SettingsPage() {
               ["Passage size", `${s.chunk_size} characters, ${s.chunk_overlap} overlap`], ["Largest file", `${s.max_document_mb} MB`]] as [string, string | number][]).map(([k, v]) => <div key={k} className="contents"><dt className="text-muted">{k}</dt><dd className="text-right wrap-anywhere">{v}</dd></div>)}
           </dl>
         </Panel>
-        <Panel title="Privacy"><p className="text-sm leading-relaxed text-muted">Your files, questions and answers stay on this machine. The one exception is web search: when you turn it on, search queries go to {s.web_search}, and the pages found are downloaded. It is off by default.</p></Panel>
+        {fast && <Panel title="How answers are made"><p className="text-sm leading-relaxed text-muted">This server uses the fast engine. It finds the sentence or calculates the number that answers your question and quotes it, so answers take seconds. It does not write text of its own: for explanations and comparisons, run the full version on your computer.</p></Panel>}
+        <Panel title="Privacy"><p className="text-sm leading-relaxed text-muted">{embedded && "This is a public demo. Other visitors cannot see your files or questions here, but do not upload anything confidential. "}Your files, questions and answers stay on {embedded ? "this server" : "this machine"}. The one exception is web search: when you turn it on, search queries go to {s.web_search}, and the pages found are downloaded. It is off by default.</p></Panel>
       </div>
     </>
   );

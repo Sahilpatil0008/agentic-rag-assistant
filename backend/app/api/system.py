@@ -16,7 +16,8 @@ router = APIRouter(prefix="/api", tags=["system"])
 
 
 async def _models() -> dict:
-    required = [{"name": settings.llm_model, "role": "Planning, SQL, grading, writing, verification"},
+    required = [{"name": settings.llm_model, "role": "Finding the answer in a passage" if settings.engine == "fast"
+                 else "Planning, SQL, grading, writing, verification"},
                 {"name": settings.embedding_model, "role": "Embeddings"}]
     try:
         installed = await ollama.installed_models()
@@ -40,7 +41,8 @@ async def health(db: AsyncSession = Depends(get_db)) -> dict:
 
 @router.get("/system")
 async def system() -> dict:
-    return {"models": await _models(), "reranker": {"name": settings.reranker_model, "status": reranker.status},
+    return {"engine": settings.engine, "models": await _models(),
+            "reranker": {"name": settings.reranker_model, "status": reranker.status},
             "database": "PostgreSQL + pgvector" if settings.is_postgres else "SQLite",
             "web_search": "SearXNG, DuckDuckGo, Wikipedia" if settings.searxng_url else "DuckDuckGo, Wikipedia",
             "limits": Limits().model_dump(), "evidence_threshold": settings.evidence_threshold,

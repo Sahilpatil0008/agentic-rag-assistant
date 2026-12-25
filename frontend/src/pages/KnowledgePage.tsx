@@ -5,6 +5,7 @@ import { Badge, Button, Card, DataTable, Dialog, Empty, Notice, PageHeader } fro
 import { usePreferences } from "../context/PreferencesContext";
 import { useAsync } from "../hooks/useAsync";
 import { api } from "../services/api";
+import { embedded } from "../services/transport";
 import type { DocumentItem } from "../types";
 import { bytes, number, plural, when } from "../utils/format";
 
@@ -71,13 +72,13 @@ export default function KnowledgePage() {
 
   return (
     <>
-      <PageHeader title="Knowledge base" actions={<Button onClick={async () => { try { await api.loadSamples(); reload(); } catch (e) { setError((e as Error).message); } }}>Load samples</Button>}>
+      <PageHeader title="Knowledge base" actions={!embedded && <Button onClick={async () => { try { await api.loadSamples(); reload(); } catch (e) { setError((e as Error).message); } }}>Load samples</Button>}>
         Files are split into passages for search. Tables inside CSV, PDF and Word files also become a database you can ask questions about.
       </PageHeader>
       <div onDragOver={(e) => { e.preventDefault(); setDragging(true); }} onDragLeave={() => setDragging(false)}
         onDrop={(e) => { e.preventDefault(); setDragging(false); void upload([...e.dataTransfer.files]); }}
         className={clsx("mb-5 flex flex-wrap items-center justify-between gap-4 rounded-xl border border-dashed p-5 transition", dragging ? "border-accent bg-accent-soft" : "border-line-strong")}>
-        <div><p className="font-medium">Drop files here</p><p className="text-sm text-muted">PDF, Word, text, Markdown or CSV, up to 25 MB each. Files never leave this machine.</p></div>
+        <div><p className="font-medium">Drop files here</p><p className="text-sm text-muted">PDF, Word, text, Markdown or CSV, up to {embedded ? "10 MB each. This is a public demo, so do not upload confidential files." : "25 MB each. Files never leave this machine."}</p></div>
         <input ref={input} type="file" multiple hidden accept=".pdf,.docx,.txt,.md,.csv" onChange={(e) => { void upload([...(e.target.files ?? [])]); e.target.value = ""; }} />
         <Button variant="primary" disabled={uploading} onClick={() => input.current?.click()}><Upload size={16} aria-hidden /> {uploading ? "Uploading" : "Choose files"}</Button>
       </div>

@@ -22,6 +22,7 @@ from app.database.models import (
 )
 from app.database.session import SessionLocal
 from app.evaluation.baseline import run_baseline
+from app.fast.engine import run_fast
 from app.graph.workflow import RECURSION_LIMIT, build_workflow
 from app.services.llm import ollama
 from app.services.run_context import Limits, RunContext, Usage
@@ -227,7 +228,10 @@ class RunManager:
                         "document_ids": run.options.get("document_ids"), "datasets": run.options.get("datasets")}
                     if state and not state["catalog"]:
                         raise AppError("The selected sources are empty. Upload a document or turn on web search.")
-                    result = await self.workflow.ainvoke(state, config, context=ctx)
+                    if settings.engine == "fast":
+                        result = await run_fast(ctx, state)
+                    else:
+                        result = await self.workflow.ainvoke(state, config, context=ctx)
                 await self._save(run, result, ctx)
                 if run.system == "agentic":
                     await self.forget(run_id)

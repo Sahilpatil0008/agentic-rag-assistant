@@ -10,6 +10,7 @@ import { Badge, Button, Card, Notice } from "../components/ui";
 import { usePreferences } from "../context/PreferencesContext";
 import { useRun } from "../hooks/useRun";
 import { api } from "../services/api";
+import { download } from "../services/transport";
 import type { RunDetail } from "../types";
 import { STATUS, duration, isActive, number, percent } from "../utils/format";
 
@@ -44,7 +45,7 @@ function Verification({ run }: { run: RunDetail }) {
 function Usage({ run, steps }: { run: RunDetail; steps: number }) {
   const rows: [string, string][] = [
     ["Model", run.model], ["Model calls", run.usage ? number(run.usage.llm_calls) : "–"],
-    ["Tokens", run.usage ? `${number(run.usage.input_tokens)} in, ${number(run.usage.output_tokens)} out` : "–"],
+    ...(run.usage?.input_tokens ? [["Tokens", `${number(run.usage.input_tokens)} in, ${number(run.usage.output_tokens)} out`] as [string, string]] : []),
     ["Cost", run.usage ? (run.usage.cost_usd ? `$${run.usage.cost_usd.toFixed(4)}` : "$0 (local)") : "–"],
     ["Searches", number(run.tool_calls)], ["Retries", number(run.retries)], ["Steps", number(steps)],
     ["Questions answered", run.verification.sub_questions ? `${run.verification.sub_questions_answered} of ${run.verification.sub_questions}` : "–"],
@@ -91,7 +92,7 @@ export default function RunPage() {
               {!active && run.answer && (
                 <>
                   <Button size="sm" variant="ghost" onClick={() => act(async () => { await navigator.clipboard.writeText(run.answer); setCopied(true); setTimeout(() => setCopied(false), 1500); })}>{copied ? <Check size={14} aria-hidden /> : <Copy size={14} aria-hidden />} {copied ? "Copied" : "Copy answer"}</Button>
-                  <a href={`/api/research/${run.id}/export`} download className="inline-flex h-8 items-center gap-2 rounded-lg px-3 text-[0.8125rem] font-medium hover:bg-raised hover:text-ink"><Download size={14} aria-hidden /> Export report</a>
+                  <Button size="sm" variant="ghost" onClick={() => act(() => download(`/api/research/${run.id}/export`, `research-${run.id.slice(0, 8)}.md`))}><Download size={14} aria-hidden /> Export report</Button>
                 </>
               )}
             </span>

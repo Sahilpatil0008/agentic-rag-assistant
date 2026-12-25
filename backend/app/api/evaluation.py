@@ -1,9 +1,10 @@
 """Evaluation jobs and analytics. Every number comes from stored runs."""
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import TypeAdapter
 from sqlalchemy import case, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.config import settings
 from app.database.models import EvaluationResult, EvaluationRun, Evidence, ResearchRun, UsageMetrics
 from app.database.session import get_db
 from app.evaluation import evaluator
@@ -24,6 +25,8 @@ async def _latest(db: AsyncSession) -> EvaluationRun | None:
 @router.post("/evaluate", status_code=202)
 async def evaluate(req: EvaluateRequest) -> dict:
     """Start an evaluation in the background. Poll `/api/evaluate/results` for progress."""
+    if settings.engine == "fast" and req.system != "agentic":
+        raise HTTPException(409, "The comparison needs the full engine.")
     await ollama.ensure_ready()
     ev = await evaluator.start(req.system, req.category, req.question_ids, req.limit, req.web)
     return {"evaluation_id": ev.id, "total": ev.total, "skipped": ev.skipped}
@@ -61,8 +64,10 @@ async def comparison(db: AsyncSession = Depends(get_db)) -> dict:
 
 
 @router.get("/analytics/overview")
-async def overview(db: AsyncSession = Depends(get_db)) -> dict:
-    mine = (ResearchRun.is_evaluation.is_(False), ResearchRun.system == "agentic")
+async def overview(db: AsyncSession = Depends(get_db),
+                   ids: list[str] | None = Query(None, description="Only these runs.")) -> dict:
+    mine = (ResearchRun.is_evaluation.is_(False), ResearchRun.system == "agentic",
+            *([ResearchRun.id.in_(ids)] if ids is not None else []))
     finished = ResearchRun.status.in_(("completed", "partial", "insufficient"))
     total, ok, latency, tools, retries = (await db.execute(select(
         func.count(ResearchRun.id),

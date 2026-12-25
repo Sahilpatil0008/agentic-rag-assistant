@@ -38,6 +38,8 @@ async def running_app():
         await db.execute(update(EvaluationRun).where(EvaluationRun.status == "running").values(
             status="cancelled", error="The server stopped before it finished."))
         await db.commit()
+    if settings.engine == "fast":
+        ollama.start()
     reranker.start()
     await manager.start()
     logger.info("started", extra={"database": "postgresql" if settings.is_postgres else "sqlite"})

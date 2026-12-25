@@ -1,6 +1,8 @@
 """Application configuration. Every value can be overridden by an environment variable or `.env`."""
 from pathlib import Path
+from typing import Literal
 
+from pydantic import model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 BACKEND_DIR = Path(__file__).resolve().parents[2]
@@ -25,6 +27,10 @@ class Settings(BaseSettings):
 
     sample_dir: Path = BACKEND_DIR.parent / "sample_data"
     evaluation_dir: Path = BACKEND_DIR.parent / "evaluation"
+
+    # "full" plans and writes with a language model in Ollama. "fast" finds and quotes answers with two small models in
+    # this process: seconds instead of minutes on a small server, but it writes no text of its own.
+    engine: Literal["full", "fast"] = "full"
 
     # Local models, served by Ollama. There is deliberately no API-key setting.
     ollama_base_url: str = "http://127.0.0.1:11434"
@@ -79,6 +85,13 @@ class Settings(BaseSettings):
     # Requests per minute, per client
     rate_limit_research: int = 20
     rate_limit_upload: int = 60
+
+    @model_validator(mode="after")
+    def _fast_engine(self):
+        if self.engine == "fast":
+            self.llm_model, self.embedding_model = "roberta-base-squad2", "nomic-embed-text-v1.5"
+            self.embedding_dim = 768
+        return self
 
     @property
     def db_url(self) -> str:

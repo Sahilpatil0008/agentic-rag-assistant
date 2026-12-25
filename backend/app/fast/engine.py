@@ -1,0 +1,346 @@
+"""Answers a question without a large language model: split, search, read, check.
+
+The answer is made of sentences quoted from the files and of values returned by a query, so it cannot contain anything
+that is not in a source. It takes seconds on two processor cores. The price is that it does not write text of its own:
+it cannot compare, explain or reason beyond what a sentence or a table states.
+"""
+import math
+import re
+import uuid
+from dataclasses import dataclass, field
+from datetime import UTC, datetime
+from string import ascii_lowercase
+
+import numpy as np
+from sqlalchemy import select
+
+from app.agents.grader import source_reliability
+from app.core.errors import ToolError
+from app.database.models import DocumentChunk
+from app.database.session import SessionLocal
+from app.fast import tables
+from app.fast.questions import PRIVATE, SUMMARY, Lookup, fill, follow_up, plain, split
+from app.ingestion.chunk import split_sentences
+from app.retrieval.nlp import content_tokens, stem
+from app.retrieval.search import term_coverage
+from app.services.llm import ollama as models
+from app.services.run_context import RunContext
+from app.tools.database_query import load_datasets
+from app.tools.document_search import document_search
+from app.tools.web_search import web_search
+
+LABEL = {"documents": "document search", "database": "database query", "web": "web search"}
+NODE = {"documents": "document_retriever", "database": "database_retriever", "web": "web_retriever"}
+# Reader score that counts as an answer. On the sample files, answerable questions score above 0 and others below.
+MIN_SCORE = -0.2
+_SUBJECT = re.compile(r"\b(?:for|of|about|to|from)\s+(?:the\s+|an?\s+|our\s+)?([\w-]+(?:\s+[\w-]+){0,2})\s*\??$", re.I)
+NOT_FOUND = "The selected sources do not contain an answer to this question."
+
+
+@dataclass
+class Found:
+    """What one search gave: the evidence, and the answer if there is one."""
+    items: list[dict] = field(default_factory=list)
+    best: dict | None = None
+    short: str = ""
+    sentences: list[str] = field(default_factory=list)
+    confidence: float = 0.0
+    missing: str = "No passage states the answer."
+
+
+def _mark(text: str, start: int, end: int) -> tuple[str, str]:
+    """The whole sentence around an answer with the answer in bold, and the answer alone."""
+    breaks = [m.end() for m in re.finditer(r"[.!?]\s+(?=[A-Z0-9\"'(])|\n", text[:start])]
+    left = max(breaks, default=0)
+    ending = re.search(r"[.!?](?=\s|$)|\n(?=[A-Z0-9•-])", text[end:])
+    right = end + ending.end() if ending else len(text)
+    while end > start and text[end - 1] in " .,;:\n":
+        end -= 1
+    before, short, after = text[left:start], text[start:end], text[end:right]
+    sentence = " ".join(f"{before}**{' '.join(short.split())}**{after}".split())
+    if len(sentence) > 420:
+        sentence = f"**{' '.join(short.split())}**"
+    return sentence, " ".join(short.split())
+
+
+def _other_subject(question: str, item: dict) -> bool:
+    """True for a passage that never mentions what the question is about, such as groceries in "return period for
+    groceries". The reader would otherwise answer with the period of another product."""
+    subject = _SUBJECT.search(question)
+    wanted = set(content_tokens(subject[1])[-1:]) if subject else set()
+    present = set(content_tokens(f"{item['source_name'].replace('_', ' ')} {item['text']}"))
+    # Names, seen by their capital letter, must be there too: "Who works in Pune?" needs a passage about Pune.
+    names = {t for name in re.findall(r"(?<=[a-z,] )[A-Z][A-Za-z]{2,}", question) for t in content_tokens(name)}
+    return bool(wanted) and not wanted & present or len(names - present) > len(names & present)
+
+
+def _edits(word: str) -> set[str]:
+    """Every string that is one typing mistake away."""
+    splits = [(word[:i], word[i:]) for i in range(len(word) + 1)]
+    return {a + b[1:] for a, b in splits if b} | {a + b[1] + b[0] + b[2:] for a, b in splits if len(b) > 1} \
+        | {a + c + b[1:] for a, b in splits if b for c in ascii_lowercase} \
+        | {a + c + b for a, b in splits for c in ascii_lowercase}
+
+
+async def _correct_spelling(question: str, datasets: list[dict], document_ids: list[str] | None) -> str:
+    """Correct words that are one typing mistake away from a real one. A reader takes "furnitur" for something else."""
+    suspects = [w for w in re.findall(r"\b[A-Za-z]{3,}\b", question) if not models.word_rank(w) and not w.isupper()]
+    if not suspects:
+        return question
+    query = select(DocumentChunk.text).limit(1000)
+    if document_ids is not None:
+        query = query.where(DocumentChunk.document_id.in_(document_ids))
+    async with SessionLocal() as db:
+        texts = list(await db.scalars(query))
+    texts += [f"{d['table']} {' '.join(c['name'] for c in d['columns'])}".replace("_", " ") for d in datasets]
+    in_files = set(re.findall(r"[a-z]+", " ".join(texts).lower()))
+    stems = {stem(w) for w in in_files}
+    for word in (w for w in suspects if w.lower() not in in_files | tables.QUESTION_WORDS):
+        options = [w for w in _edits(word.lower()) if w in in_files or models.word_rank(w)]
+        if options:
+            # Prefer words from the files, then common words.
+            better = min(options, key=lambda w: (w not in in_files, stem(w) not in stems, models.word_rank(w) or 10**6))
+            question = re.sub(rf"\b{word}\b", better, question)
+    return question
+
+
+async def _periods_missing(question: str, item: dict) -> str:
+    """A year or quarter that the source never mentions means the passage is about another period."""
+    asked = set(re.findall(r"\b(?:19|20)\d\d\b|\bq[1-4]\b", question.lower()))
+    text = f"{item['source_name']} {item['text']}".lower().replace("_", " ")
+    missing = {p for p in asked if not re.search(rf"\b{p}\b", text)}
+    if missing and item["source_type"] == "document":
+        async with SessionLocal() as db:
+            whole = " ".join(await db.scalars(select(DocumentChunk.text).where(
+                DocumentChunk.document_id == item["source_ref"]))).lower()
+        missing = {p for p in missing if not re.search(rf"\b{p}\b", whole)}
+    return ", ".join(sorted(missing)).upper()
+
+
+async def _read(ctx: RunContext, question: str, items: list[dict]) -> Found:
+    """Let the reader look for the answer in every passage, and keep the best one."""
+    found, best_rank = Found(items), -math.inf
+    asked = plain(question)
+    for item in items:
+        ctx.usage.llm_calls += 1
+        span = await models.read(asked, item["text"])
+        if period := await _periods_missing(question, item):
+            found.missing = f"Nothing in the sources is about {period}."
+            continue
+        coverage = term_coverage(content_tokens(asked), f"{item['source_name']} {item['text']}")
+        rank = span.score + 3 * item["retrieval_score"] + 3 * coverage
+        if span.score >= MIN_SCORE and rank > best_rank and not _other_subject(asked, item):
+            sentence, short = _mark(item["text"], span.start, span.end)
+            best_rank = rank
+            found.best, found.short, found.sentences = item, short, [sentence]
+            found.confidence = 1 / (1 + math.exp(-(span.score + 1) / 2))
+    return found
+
+
+async def _summarise(question: str, document_ids: list[str] | None, top_k: int) -> Found:
+    """The sentences closest to the average meaning of the file, in their original order."""
+    items = await document_search(question, top_k, document_ids)
+    if not items:
+        return Found()
+    wanted = set(content_tokens(question))
+    chosen = max(items, key=lambda i: (len(wanted & set(content_tokens(i["source_name"].replace("_", " ")))),
+                                       i["retrieval_score"]))
+    async with SessionLocal() as db:
+        chunks = list(await db.scalars(select(DocumentChunk).where(DocumentChunk.document_id == chosen["source_ref"])
+                                       .order_by(DocumentChunk.chunk_index).limit(40)))
+    sentences: dict[str, DocumentChunk] = {}
+    for chunk in chunks:
+        for s in split_sentences(re.sub(r"(?<=[a-z,])\n(?=[a-z])", " ", chunk.text)):
+            if 6 <= len(s.split()) <= 60 and s[-1] in ".!?" and " | " not in s:
+                sentences.setdefault(s, chunk)
+    texts = list(sentences)[:80]
+    if not texts:
+        return Found(items)
+    vectors = await models.embed(texts)
+    centre = vectors.mean(axis=0)
+    picked: list[int] = []
+    for i in np.argsort(-(vectors @ centre)):
+        if all(float(vectors[i] @ vectors[j]) < 0.85 for j in picked):
+            picked.append(int(i))
+        if len(picked) == 5:
+            break
+    used: dict[int, dict] = {}
+    lines = []
+    for i in sorted(picked):
+        chunk = sentences[texts[i]]
+        used.setdefault(chunk.id, chosen | {"text": chunk.text, "page_number": chunk.page_number,
+                                            "retrieval_score": 0.9, "meta": {"chunk_id": chunk.id}})
+        lines.append((texts[i], chunk.id))
+    order = {chunk_id: n for n, chunk_id in enumerate(used)}
+    found = Found(list(used.values()), next(iter(used.values())), chosen["source_name"], confidence=0.9)
+    found.sentences = [f"{text} \x00{order[chunk_id]}" for text, chunk_id in lines]  # which passage each came from
+    return found
+
+
+async def _search(ctx: RunContext, source: str, question: str, context: str, state: dict, prepared) -> Found:
+    if source == "database":
+        if not prepared:
+            return Found(missing="No table has these columns and values.")
+        item, short, sentences = prepared
+        return Found([item], item, short, sentences, item["retrieval_score"])
+    if source == "web":
+        items, _ = await web_search(plain(question), ctx.limits.top_k)
+    elif SUMMARY.search(question):
+        return await _summarise(question, state.get("document_ids"), ctx.limits.top_k)
+    else:
+        items = await document_search(plain(question), ctx.limits.top_k, state.get("document_ids"))
+    return await _read(ctx, question, items)
+
+
+def _grade(question: str, found: Found) -> dict:
+    """The same measured signals as the full engine, with the reader's score in place of the model's judgement."""
+    items = found.items
+    relevance = max((i["retrieval_score"] for i in items), default=0.0)
+    is_table = bool(items) and items[0]["source_type"] == "database"
+    text = " ".join(f"{i['source_name']} {i['text']}" for i in items)
+    coverage = 1.0 if is_table else term_coverage(content_tokens(question), text)
+    reliability = max((source_reliability(i) for i in items), default=0.0)
+    signals = 0.45 * relevance + 0.30 * coverage + 0.25 * reliability
+    score = 0.5 * signals + 0.5 * found.confidence if found.best else 0.5 * signals
+    return {"evidence_score": round(score, 3), "relevance_score": round(relevance, 3),
+            "coverage_score": round(coverage, 3), "reliability_score": round(reliability, 3),
+            "sufficient": found.best is not None, "finding": found.short,
+            "missing_information": "" if found.best else found.missing,
+            "explanation": f"relevance {relevance:.2f}, term coverage {coverage:.2f}, "
+                           f"source reliability {reliability:.2f}"}
+
+
+def _supported(sentence: str, item: dict) -> bool:
+    """Check a sentence against its source: quotes must be there word for word, table values must be in the result."""
+    if item["source_type"] == "database":
+        values = {tables.show(v) for r in item["meta"]["rows"] for v in r}
+        return all(part in values or all(p in values for p in part.split(" and "))
+                   for part in re.findall(r"\*\*(.+?)%?\*\*", sentence))
+    return " ".join(sentence.replace("**", "").split()) in " ".join(item["text"].split())
+
+
+async def run_fast(ctx: RunContext, state: dict) -> dict:
+    """Answer a question. Takes and returns the same fields as the workflow."""
+    enabled = [s for s in ("documents", "database", "web") if s in state["catalog"]]
+    datasets = await load_datasets(state.get("datasets")) if "database" in enabled else []
+    async with ctx.step("classifier", "Reading the question") as step:
+        question = await _correct_spelling(state["question"], datasets, state.get("document_ids"))
+        question = follow_up(question, state.get("history") or [])
+        lookups = [Lookup(question)] if SUMMARY.search(question) else split(question, ctx.limits.max_sub_questions)
+        step.update(f"Question has {len(lookups)} part{'s' if len(lookups) > 1 else ''}",
+                    detail="" if question == state["question"] else f"Understood as: {question}")
+    tasks = [{"index": n, "question": part.question.replace("{}", f"that {part.noun}"), "query": "",
+              "expected_evidence": "", "source": part.hint if part.hint in enabled else enabled[0],
+              "depends_on": part.depends_on, "status": "pending", "retries": 0, "grade": {}}
+             for n, part in enumerate(lookups)]
+    if len(tasks) > 1:
+        async with ctx.step("planner", "Planning the research") as step:
+            step.update(f"Research plan with {len(tasks)} steps", detail=" | ".join(t["question"] for t in tasks),
+                        tasks=[{k: t[k] for k in ("index", "question", "source", "depends_on")} for t in tasks])
+
+    results: list[Found] = []
+    stopped = ""
+    for lookup, task in zip(lookups, tasks, strict=True):
+        i = task["index"]
+        found, tried = Found(), []
+        if lookup.depends_on and lookup.noun:
+            # "that region" is the region found earlier, even when another question came in between.
+            named = re.compile(rf"(?:which|what)\b.{{0,30}}\b{re.escape(lookup.noun.split()[-1])}\b", re.I)
+            asked = [n for n in range(i) if named.match(tasks[n]["question"])]
+            lookup.depends_on = task["depends_on"] = asked[-1:] or lookup.depends_on
+        before = results[lookup.depends_on[0]] if lookup.depends_on else None
+        if before and not before.best:
+            task["status"], task["grade"] = "skipped", {"missing_information": "It needs an answer that was not found."}
+            results.append(found)
+            continue
+        context = f"{tasks[lookup.depends_on[0]]['question']} {before.short}" if before else ""
+        async with ctx.step("router", "Choosing a source", task=i) as step:
+            if before:
+                task["question"] = fill(lookup, before.short)
+            prepared = await tables.answer(task["question"], datasets, context) if datasets else None
+            order = [s for s in (lookup.hint, "database" if prepared else "documents", "documents", "web")
+                     if s in enabled]
+            # A question about "our" files is not sent to the internet unless it asks for that.
+            if PRIVATE.search(task["question"]) and lookup.hint != "web" and len(enabled) > 1:
+                order = [s for s in order if s != "web"]
+            order = list(dict.fromkeys(order)) or enabled[:1]
+            task["source"], task["query"] = order[0], task["question"]
+            step.update(f"Selected {LABEL[order[0]]}", source=order[0], query=task["question"])
+        for source in order[:1 + ctx.limits.max_retries]:
+            if stopped := ctx.stop_reason():
+                break
+            task["retries"], task["source"] = len(tried), source
+            async with ctx.step(NODE[source], f"Running a {LABEL[source]}", task=i, query=task["question"],
+                                source=source, retry_count=len(tried)) as step:
+                ctx.count_retrieval()
+                try:
+                    found = await _search(ctx, source, task["question"], context, state, prepared)
+                    names = ", ".join(dict.fromkeys(e["source_name"] for e in found.items))
+                    count = len(found.items)
+                    step.update(f"{count} result{'s' if count != 1 else ''} from {LABEL[source]}", evidence_count=count,
+                                detail=found.items[0]["source_ref"] if source == "database" and count else
+                                f"From {names}" if names else "Nothing matched")
+                except ToolError as exc:
+                    found = Found(missing=str(exc))
+                    step.update("The search failed", status="error", detail=str(exc), evidence_count=0)
+            tried.append(found)
+            async with ctx.step("grader", "Grading evidence", task=i, source=source,
+                                retry_count=len(tried) - 1) as step:
+                task["grade"] = _grade(task["question"], found)
+                step.update("Evidence sufficient" if found.best else "Evidence does not answer the question",
+                            status="success" if found.best else "warning", grade=task["grade"]["evidence_score"],
+                            detail=task["grade"]["explanation"] if found.best else found.missing)
+            if found.best:
+                break
+        task["status"] = "answered" if found.best else "insufficient"
+        results.append(found)
+        if stopped:
+            break
+    for task in tasks[len(results):]:
+        task["status"], task["grade"] = "skipped", {"missing_information": stopped}
+        results.append(Found())
+
+    # Number the evidence: what the answer uses first, then what was read but not used.
+    evidence: list[dict] = []
+    numbers: dict[tuple, int] = {}
+
+    def add(item: dict, task: int, grade: float) -> int:
+        key = (item["source_ref"], item["text"][:200])
+        if key not in numbers:
+            numbers[key] = len(evidence) + 1
+            evidence.append({k: v for k, v in item.items() if k != "empty"} | {
+                "id": str(uuid.uuid4()), "number": numbers[key], "task": task, "evidence_grade": grade,
+                "retrieved_at": datetime.now(UTC).isoformat()})
+        return numbers[key]
+
+    async with ctx.step("generator", "Putting the answer together") as step:
+        claims: list[tuple[str, int]] = []
+        for n, found in enumerate(results):
+            for sentence in found.sentences:
+                text, _, passage = sentence.partition(" \x00")
+                item = found.items[int(passage)] if passage else found.best
+                claims.append((text, add(item, n, tasks[n]["grade"]["evidence_score"])))
+        for n, found in enumerate(results):
+            for item in found.items[:3]:
+                add(item, n, round(0.5 * item["retrieval_score"], 3))
+        step.update("Answer put together", evidence_count=len(evidence),
+                    detail="Sentences are quoted from the sources, and numbers come from the query result")
+    async with ctx.step("verifier", "Checking the answer against its sources") as step:
+        kept = [(text, n) for text, n in claims if _supported(text, evidence[n - 1])]
+        removed = [{"text": t, "reason": "not found in the cited source"} for t, n in claims if (t, n) not in kept]
+        step.update(f"{len(kept)} of {len(claims)} statements found in their source",
+                    status="success" if claims and not removed else "warning")
+    kept = list(dict.fromkeys(kept))
+    open_questions = [t["question"] for t in tasks if t["status"] != "answered"]
+    lines = [f"{text} [{n}]" for text, n in kept]
+    answer = lines[0] if len(lines) == 1 else "\n".join(f"- {line}" for line in lines)
+    if not kept:
+        answer = NOT_FOUND
+    elif open_questions:
+        answer += "\n\nNot found in the sources: " + " ".join(open_questions)
+    return {"answer": answer, "evidence": evidence, "rejected": [], "tasks": tasks, "stopped": stopped,
+            "plan": {"tasks": [{k: t[k] for k in ("index", "question", "source", "depends_on")} for t in tasks]},
+            "status": "insufficient" if not kept else "partial" if open_questions else "completed",
+            "verification": {"claims_checked": len(claims), "claims_supported": len(kept), "removed": removed,
+                             "citations": sorted({n for _, n in kept}), "sub_questions": len(tasks),
+                             "sub_questions_answered": len(tasks) - len(open_questions)}}

@@ -53,6 +53,7 @@ export interface DocumentItem {
 export interface DocumentDetail extends DocumentItem { chunks: { chunk_index: number; page_number: number | null; text: string }[] }
 export interface Dataset { table_name: string; row_count: number; columns: Column[]; filename: string }
 export interface SystemInfo {
+  engine: "full" | "fast";
   models: {
     reachable: boolean; ready: boolean; error: string; installed: { name: string; size: number; parameters: string }[];
     required: { name: string; role: string; installed: boolean }[];
