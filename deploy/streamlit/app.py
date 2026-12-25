@@ -12,6 +12,7 @@ import streamlit.components.v1 as components
 from services import Gateway, Services
 
 UI = Path(__file__).parent / "ui"
+ROOT = Path(__file__).resolve().parents[2]
 st.set_page_config(page_title="Agentic RAG Research Assistant", page_icon=str(UI / "favicon.svg"), layout="wide",
                    initial_sidebar_state="collapsed")
 st.html("""<style>
@@ -26,10 +27,21 @@ st.html("""<style>
 page = components.declare_component("research_assistant", path=str(UI))
 
 
+def version() -> str:
+    """Changes when an update changes the backend. Streamlit loads new code into the running app without a restart, so
+    without this the backend process would keep answering with the old code."""
+    files = [*sorted((ROOT / "backend" / "app").rglob("*.py")), Path(__file__).parent / "services.py"]
+    return str([(f.stat().st_mtime_ns, f.stat().st_size) for f in files])
+
+
 @st.cache_resource(show_spinner="Starting the research assistant. After an update this takes about a minute.",
-                   validate=Services.alive)
-def services() -> Services:
+                   validate=Services.alive, max_entries=1)
+def backend(version: str) -> Services:
     return Services()
+
+
+def services() -> Services:
+    return backend(version())
 
 
 def answer(value: dict | None) -> list[dict]:

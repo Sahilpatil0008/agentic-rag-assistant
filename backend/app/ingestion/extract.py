@@ -59,9 +59,15 @@ def decode_text(data: bytes) -> str:
         return data.decode("cp1252", errors="replace")
 
 
+def _join_letters(line: re.Match) -> str:
+    return " ".join(re.sub(r"\s", "", word) for word in re.split(r"[ \t\u00a0]{2,}", line[0].strip()))
+
+
 def clean_text(text: str) -> str:
     text = re.sub(r"\r\n?", "\n", text).replace("\x00", "")
     text = re.sub(r"\(cid:\d+\)|[\ue000-\uf8ff]", "•", text)  # symbols of fonts without a character table
+    # Headings with a space between all letters, as in "P R O J E C T S", are common in designed resumes.
+    text = re.sub(r"(?m)^[ \t]*(?:[A-Z&][ \t\u00a0]+){3,}[A-Z][ \t:]*$", _join_letters, text)
     text = re.sub(r"[ \t\u00a0]+", " ", text)
     text = re.sub(r"(\w)-\n(\w)", r"\1\2", text)  # words hyphenated across lines
     return re.sub(r"\n{3,}", "\n\n", text).strip()
@@ -127,7 +133,7 @@ def _extract_pdf(data: bytes) -> Extracted:
             raise IngestionError(f"The PDF has more than {settings.max_pdf_pages} pages.")
         for number, page in enumerate(pdf.pages, start=1):
             found = page.extract_tables()
-            pages.append((number, _page_text(page, bool(found))))
+            pages.append((number, _page_text(page, bool(_merge_tables(found)))))
             grids += found
             page.close()
         count = len(pdf.pages)

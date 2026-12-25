@@ -104,3 +104,22 @@ async def test_overview_of_a_table_and_missing_sections(samples, monkeypatch):
     statements = await documents.overview(request.file, datasets)
     assert any("**239**" in text for text, _ in statements) and any("South **71**" in text for text, _ in statements)
     assert all(engine._supported(text, item) for text, item in statements)
+
+
+def test_unusual_headings():
+    text = "Vikram Joshi\nMajor Projects Undertaken (2)\nSolar tracker\nWeather app\nSKILLS\nC++, Arduino"
+    assert lines("explain all projects", file(text, "vikram_resume.pdf")) == ["Solar tracker", "Weather app"]
+
+
+def test_headings_with_a_space_between_all_letters():
+    text = ("Vikram Joshi\nP R O J E C T S\nSolar tracker\n"
+            "T E C H N I C A L S K I L L S\nC++, Arduino\nW O R K\u00a0\u00a0H I S T O R Y\nZenlytic")
+    vikram = file(extract("txt", text.encode()).pages[0][1], "vikram_resume.pdf")
+    assert [s.title for s in vikram.sections] == ["", "PROJECTS", "TECHNICAL SKILLS", "WORK HISTORY"]
+    assert lines("explain all projects", vikram) == ["Solar tracker"]
+    assert lines("what are the technical skills", vikram) == ["C++, Arduino"]
+
+
+def test_a_name_in_capitals_is_kept():
+    vikram = file("VIKRAM JOSHI\nPROJECTS\nSolar tracker\nSKILLS\nArduino", "cv.pdf")
+    assert [s.text for s in vikram.sections] == ["VIKRAM JOSHI", "PROJECTS\nSolar tracker", "SKILLS\nArduino"]

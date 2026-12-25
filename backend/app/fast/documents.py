@@ -100,15 +100,25 @@ def _words(text: str) -> set[str]:
     return {"resum" if w in ("cv", "resume", "resum") else w for w in found}
 
 
+def _apart(heading: str) -> str:
+    """Separate the words of "WORKEXPERIENCE", which is left of a heading that had a space between all letters."""
+    allowed = _SECTION_HEADS | _EXTRA
+    for word in re.findall(r"[A-Z]{8,}", heading):
+        if stem(word.lower()) not in allowed:
+            for n in range(3, len(word) - 2):
+                if stem(word[:n].lower()) in allowed and stem(word[n:].lower()) in allowed:
+                    heading = heading.replace(word, f"{word[:n]} {word[n:]}")
+                    break
+    return heading
+
+
 def _key(heading: str) -> set[str]:
-    return {_CANONICAL.get(w, w) for w in _words(heading)}
+    return {_CANONICAL.get(w, w) for w in _words(_apart(heading))}
 
 
 def _known(line: str) -> bool:
-    """True for a usual heading of a resume, such as "Technical Skills" or "P R O J E C T S"."""
-    if re.fullmatch(r"(?:\S\s){3,}\S", line):
-        line = line.replace(" ", "")
-    found = {stem(w) for w in re.findall(r"[a-z]+", line.lower())}
+    """True for a usual heading of a resume, such as "Technical Skills"."""
+    found = {stem(w) for w in re.findall(r"[a-z]+", _apart(line).lower())}
     return bool(found & _SECTION_HEADS) and found <= _SECTION_HEADS | _EXTRA
 
 
@@ -144,11 +154,13 @@ def _sections(lines: list[tuple[str, int | None]]) -> list[Section]:
     sections = [Section("", lines[0][1] if lines else None)]
     for n, (text, page) in enumerate(lines):
         if n in starts:
-            sections.append(Section(texts[n], page))
+            sections.append(Section(_apart(texts[n]), page))
         else:
             sections[-1].lines.append(text)
     for section in sections:
         section.lines = _join_wrapped(section.lines)
+        if section.title and not section.lines and not _known(section.title):  # a name at the top, not a heading
+            section.title, section.lines = "", [section.title]
     return [s for s in sections if s.lines]
 
 
@@ -217,6 +229,17 @@ def _contact(question: str, files: list[File], named: File | None) -> list[tuple
     return []
 
 
+def _loose_section(file: File, wanted: set[str]) -> Section | None:
+    """The lines after a short line with the wanted word, for headings such as "Major Projects Undertaken (2)"."""
+    texts = [show_line(line) for line, _ in file.lines]
+    for n, text in enumerate(texts[:-1]):
+        if 0 < len(text.split()) <= 5 and _key(text) & wanted and text[-1] not in ".,;":
+            following = file.lines[n + 1:n + 13]
+            end = next((i for i, (line, _) in enumerate(following) if i and _short(line) and _known(line)), None)
+            return Section(text, file.lines[n][1], _join_wrapped([line for line, _ in following[:end]]))
+    return None
+
+
 def understand(question: str, files: list[File]) -> Request | None:
     """Recognise questions that a file or a section answers as a whole. None for all others."""
     asked = _words(question)
@@ -239,6 +262,10 @@ def understand(question: str, files: list[File]) -> Request | None:
         covered = set().union(*(_key(s.title) for s in found)) | {_CANONICAL.get(w, w) for w in file.words}
         if found and wanted <= covered:
             return Request("section", file, [(file, s) for s in found])
+    if wanted and wanted <= {group[0] for group in _SAME}:
+        for file in [named] if named else files:
+            if section := _loose_section(file, wanted):
+                return Request("section", file, [(file, section)])
     people = [f for f in files if f.is_profile]
     if people and wanted and wanted <= {group[0] for group in _SAME} and (named in people or not named):
         return Request("missing")  # a resume without this section
