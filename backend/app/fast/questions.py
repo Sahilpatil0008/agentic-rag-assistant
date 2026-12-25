@@ -24,8 +24,6 @@ WEB = re.compile(r"\b(wikipedia|internet|online|on the web|latest|newest|today)\
 FILES = re.compile(r"\b(our|my|uploaded)\b.*\b(documents?|handbook|files?|report|review)\b", re.I)
 _PLACES = {"region", "area", "zone", "branch", "division", "department", "team", "hub", "segment"}
 PRIVATE = re.compile(r"\b(our|my|we|us)\b", re.I)
-SUMMARY = re.compile(r"\b(summar(?:y|ise|ize)|overview|(?:main|key) (?:points|ideas|findings|takeaways))\b|"
-                     r"\bwhat (?:is|are) .{0,60}\babout\??$", re.I)
 
 
 @dataclass

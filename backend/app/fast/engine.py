@@ -11,16 +11,14 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from string import ascii_lowercase
 
-import numpy as np
 from sqlalchemy import select
 
 from app.agents.grader import source_reliability
 from app.core.errors import ToolError
-from app.database.models import DocumentChunk
+from app.database.models import Document, DocumentChunk
 from app.database.session import SessionLocal
-from app.fast import tables
-from app.fast.questions import PRIVATE, SUMMARY, Lookup, fill, follow_up, plain, split
-from app.ingestion.chunk import split_sentences
+from app.fast import documents, tables
+from app.fast.questions import PRIVATE, Lookup, fill, follow_up, plain, split
 from app.retrieval.nlp import content_tokens, stem
 from app.retrieval.search import term_coverage
 from app.services.llm import ollama as models
@@ -92,8 +90,10 @@ async def _correct_spelling(question: str, datasets: list[dict], document_ids: l
         query = query.where(DocumentChunk.document_id.in_(document_ids))
     async with SessionLocal() as db:
         texts = list(await db.scalars(query))
+        names = select(Document.filename).where(Document.status == "indexed")
+        texts += list(await db.scalars(names.where(Document.id.in_(document_ids)) if document_ids else names))
     texts += [f"{d['table']} {' '.join(c['name'] for c in d['columns'])}".replace("_", " ") for d in datasets]
-    in_files = set(re.findall(r"[a-z]+", " ".join(texts).lower()))
+    in_files = set(re.findall(r"[a-z]+", " ".join(texts).lower().replace("_", " ")))
     stems = {stem(w) for w in in_files}
     for word in (w for w in suspects if w.lower() not in in_files | tables.QUESTION_WORDS):
         options = [w for w in _edits(word.lower()) if w in in_files or models.word_rank(w)]
@@ -137,44 +137,42 @@ async def _read(ctx: RunContext, question: str, items: list[dict]) -> Found:
     return found
 
 
-async def _summarise(question: str, document_ids: list[str] | None, top_k: int) -> Found:
-    """The sentences closest to the average meaning of the file, in their original order."""
-    items = await document_search(question, top_k, document_ids)
-    if not items:
-        return Found()
-    wanted = set(content_tokens(question))
-    chosen = max(items, key=lambda i: (len(wanted & set(content_tokens(i["source_name"].replace("_", " ")))),
-                                       i["retrieval_score"]))
-    async with SessionLocal() as db:
-        chunks = list(await db.scalars(select(DocumentChunk).where(DocumentChunk.document_id == chosen["source_ref"])
-                                       .order_by(DocumentChunk.chunk_index).limit(40)))
-    sentences: dict[str, DocumentChunk] = {}
-    for chunk in chunks:
-        for s in split_sentences(re.sub(r"(?<=[a-z,])\n(?=[a-z])", " ", chunk.text)):
-            if 6 <= len(s.split()) <= 60 and s[-1] in ".!?" and " | " not in s:
-                sentences.setdefault(s, chunk)
-    texts = list(sentences)[:80]
-    if not texts:
+def _quoted(statements: list[tuple[str, dict]], short: str) -> Found:
+    """An answer of several statements, each with the evidence it comes from."""
+    items: list[dict] = []
+    sentences = []
+    for text, item in statements:
+        known = next((n for n, e in enumerate(items) if e["text"] == item["text"]), None)
+        if known is None:
+            known = len(items)
+            items.append(item)
+        sentences.append(f"{text} \x00{known}")  # which passage it came from
+    return Found(items, items[0], short, sentences, 0.9) if items else Found()
+
+
+async def _explain_topic(question: str, state: dict, top_k: int) -> Found:
+    """The sentences closest to what should be explained, from passages that mention it."""
+    items = await document_search(plain(question), top_k, state.get("document_ids"))
+    topic = set(content_tokens(question)) - documents.FILLER
+    near = [i for i in items if i["retrieval_score"] >= 0.3
+            and len(topic & set(content_tokens(f"{i['source_name']} {i['text']}"))) >= max(1, len(topic) / 2)]
+    owner = {s: item for item in near for s in documents.prose(item["text"])}
+    if not owner or not topic:
         return Found(items)
-    vectors = await models.embed(texts)
-    centre = vectors.mean(axis=0)
-    picked: list[int] = []
-    for i in np.argsort(-(vectors @ centre)):
-        if all(float(vectors[i] @ vectors[j]) < 0.85 for j in picked):
-            picked.append(int(i))
-        if len(picked) == 5:
-            break
-    used: dict[int, dict] = {}
-    lines = []
-    for i in sorted(picked):
-        chunk = sentences[texts[i]]
-        used.setdefault(chunk.id, chosen | {"text": chunk.text, "page_number": chunk.page_number,
-                                            "retrieval_score": 0.9, "meta": {"chunk_id": chunk.id}})
-        lines.append((texts[i], chunk.id))
-    order = {chunk_id: n for n, chunk_id in enumerate(used)}
-    found = Found(list(used.values()), next(iter(used.values())), chosen["source_name"], confidence=0.9)
-    found.sentences = [f"{text} \x00{order[chunk_id]}" for text, chunk_id in lines]  # which passage each came from
-    return found
+    texts = list(owner)[:60]
+    picked = await documents.central_sentences(texts, 4, question)
+    return _quoted([(texts[n], owner[texts[n]]) for n in picked], " ".join(sorted(topic)))
+
+
+async def _whole(request: documents.Request, question: str, datasets: list[dict], state: dict, top_k: int) -> Found:
+    if request.kind == "topic":
+        return await _explain_topic(question, state, top_k)
+    if request.kind == "missing":
+        return Found(missing="No file has a section about this.")
+    if request.kind == "file":
+        return _quoted(await documents.overview(request.file, datasets), request.file.name)
+    return _quoted([(line, file.item(section)) for file, section in request.sections
+                    for line in documents.section_lines(section)], request.sections[0][1].title)
 
 
 async def _search(ctx: RunContext, source: str, question: str, context: str, state: dict, prepared) -> Found:
@@ -185,8 +183,6 @@ async def _search(ctx: RunContext, source: str, question: str, context: str, sta
         return Found([item], item, short, sentences, item["retrieval_score"])
     if source == "web":
         items, _ = await web_search(plain(question), ctx.limits.top_k)
-    elif SUMMARY.search(question):
-        return await _summarise(question, state.get("document_ids"), ctx.limits.top_k)
     else:
         items = await document_search(plain(question), ctx.limits.top_k, state.get("document_ids"))
     return await _read(ctx, question, items)
@@ -216,7 +212,9 @@ def _supported(sentence: str, item: dict) -> bool:
         values = {tables.show(v) for r in item["meta"]["rows"] for v in r}
         return all(part in values or all(p in values for p in part.split(" and "))
                    for part in re.findall(r"\*\*(.+?)%?\*\*", sentence))
-    return " ".join(sentence.replace("**", "").split()) in " ".join(item["text"].split())
+    text = " ".join(item["text"].split())
+    parts = re.split(r"\*\*: | · ", sentence) if "section" in item["meta"] else [sentence]
+    return all(" ".join(part.replace("**", "").split()) in text for part in parts)
 
 
 async def run_fast(ctx: RunContext, state: dict) -> dict:
@@ -226,7 +224,9 @@ async def run_fast(ctx: RunContext, state: dict) -> dict:
     async with ctx.step("classifier", "Reading the question") as step:
         question = await _correct_spelling(state["question"], datasets, state.get("document_ids"))
         question = follow_up(question, state.get("history") or [])
-        lookups = [Lookup(question)] if SUMMARY.search(question) else split(question, ctx.limits.max_sub_questions)
+        files = await documents.load(state.get("document_ids")) if "documents" in enabled else []
+        whole = documents.understand(question, files)
+        lookups = [Lookup(question)] if whole else split(question, ctx.limits.max_sub_questions)
         step.update(f"Question has {len(lookups)} part{'s' if len(lookups) > 1 else ''}",
                     detail="" if question == state["question"] else f"Understood as: {question}")
     tasks = [{"index": n, "question": part.question.replace("{}", f"that {part.noun}"), "query": "",
@@ -258,11 +258,15 @@ async def run_fast(ctx: RunContext, state: dict) -> dict:
             if before:
                 task["question"] = fill(lookup, before.short)
             prepared = await tables.answer(task["question"], datasets, context) if datasets else None
+            request = None if prepared else documents.understand(task["question"], files)
             order = [s for s in (lookup.hint, "database" if prepared else "documents", "documents", "web")
                      if s in enabled]
             # A question about "our" files is not sent to the internet unless it asks for that.
-            if PRIVATE.search(task["question"]) and lookup.hint != "web" and len(enabled) > 1:
+            private = PRIVATE.search(task["question"]) or documents.about_person(task["question"], files)
+            if private and lookup.hint != "web" and len(enabled) > 1:
                 order = [s for s in order if s != "web"]
+            if request and request.kind != "topic":
+                order = ["documents"]  # it is about a file here, so the internet cannot help
             order = list(dict.fromkeys(order)) or enabled[:1]
             task["source"], task["query"] = order[0], task["question"]
             step.update(f"Selected {LABEL[order[0]]}", source=order[0], query=task["question"])
@@ -274,7 +278,10 @@ async def run_fast(ctx: RunContext, state: dict) -> dict:
                                 source=source, retry_count=len(tried)) as step:
                 ctx.count_retrieval()
                 try:
-                    found = await _search(ctx, source, task["question"], context, state, prepared)
+                    if request and source == "documents":
+                        found = await _whole(request, task["question"], datasets, state, ctx.limits.top_k)
+                    if not found.best and not (request and request.kind == "missing"):
+                        found = await _search(ctx, source, task["question"], context, state, prepared)
                     names = ", ".join(dict.fromkeys(e["source_name"] for e in found.items))
                     count = len(found.items)
                     step.update(f"{count} result{'s' if count != 1 else ''} from {LABEL[source]}", evidence_count=count,

@@ -61,6 +61,7 @@ def decode_text(data: bytes) -> str:
 
 def clean_text(text: str) -> str:
     text = re.sub(r"\r\n?", "\n", text).replace("\x00", "")
+    text = re.sub(r"\(cid:\d+\)|[\ue000-\uf8ff]", "•", text)  # symbols of fonts without a character table
     text = re.sub(r"[ \t\u00a0]+", " ", text)
     text = re.sub(r"(\w)-\n(\w)", r"\1\2", text)  # words hyphenated across lines
     return re.sub(r"\n{3,}", "\n\n", text).strip()
@@ -83,6 +84,41 @@ def _merge_tables(raw: list[list[list[str | None]]]) -> list[Table]:
     return merged
 
 
+def _page_text(page, has_table: bool) -> str:
+    """Text of a page. Two columns, common in resumes, are read one after the other instead of line by line."""
+    words = [] if has_table else page.extract_words()
+    left_edge, top_edge, right_edge, bottom = page.bbox
+    width, height = right_edge - left_edge, bottom - top_edge
+    best = None
+    for step in range(25, 76):
+        x = left_edge + width * step / 100
+        crossing = [w["bottom"] for w in words if w["x0"] < x + 6 and w["x1"] > x - 6]
+        start = max(crossing, default=top_edge)  # a heading may span both columns, but only at the top
+        if start - top_edge > 0.4 * height:
+            continue
+        below = [w for w in words if w["top"] >= start - 1]
+        sides = [w for w in below if w["x1"] <= x], [w for w in below if w["x0"] >= x]
+        rows = [{round(w["top"] / 3) for w in side} for side in sides]
+        if min(map(len, rows)) < 6 or min(map(len, sides)) < 0.12 * len(words):
+            continue
+        smaller = min(rows, key=len)
+        other = rows[1] if smaller is rows[0] else rows[0]
+        # Cells of a table, or dates at the end of lines, stand on the same lines as the text beside them.
+        aligned = sum(r in other for r in smaller) / len(smaller)
+        if aligned < 0.6 and len(min(sides, key=len)) >= 1.8 * len(smaller) and (best is None or start < best[1]):
+            best = x, start
+    if best is None:
+        return page.extract_text() or ""
+    x, start = best
+
+    def part(char: dict) -> int:
+        if (char["top"] + char["bottom"]) / 2 < start:
+            return 0
+        return 1 if (char["x0"] + char["x1"]) / 2 < x else 2
+    texts = [page.filter(lambda o, n=n: o["object_type"] == "char" and part(o) == n).extract_text() for n in range(3)]
+    return "\n".join(t for t in texts if t)
+
+
 def _extract_pdf(data: bytes) -> Extracted:
     import pdfplumber
     pages, grids = [], []
@@ -90,8 +126,9 @@ def _extract_pdf(data: bytes) -> Extracted:
         if len(pdf.pages) > settings.max_pdf_pages:
             raise IngestionError(f"The PDF has more than {settings.max_pdf_pages} pages.")
         for number, page in enumerate(pdf.pages, start=1):
-            pages.append((number, page.extract_text() or ""))
-            grids += page.extract_tables()
+            found = page.extract_tables()
+            pages.append((number, _page_text(page, bool(found))))
+            grids += found
             page.close()
         count = len(pdf.pages)
     return Extracted(pages, _merge_tables(grids), count)

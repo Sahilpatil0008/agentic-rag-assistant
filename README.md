@@ -67,12 +67,13 @@ is much faster. Each run shows its own timing.
 
 Set `ENGINE=fast` in `.env` for a server that is too small for a language model. Two small models run inside the app
 (`roberta-base-squad2`, CC BY 4.0, finds the answer in a passage; `nomic-embed-text-v1.5` searches), and Ollama is not
-needed. Answers are quoted sentences and calculated numbers, never written text. The
+needed. Answers are quoted sentences and calculated numbers, never written text. "Explain this file" or "what are the
+projects" shows the matching sections of a file, for example of a resume. The
 [Streamlit version](docs/deployment.md#streamlit-community-cloud) uses it.
 
 | Fast engine, 2 CPU threads, 25 December 2026 | Correct | Average time |
 |---|---|---|
-| The same 36 questions as below | 94.4% | 1.3 s |
+| The same 36 questions as below | 94.4% | 1.2 s |
 | 24 new questions about two new files, run once | 75% | 0.6 s |
 
 The rules were tuned on the 36 questions, so **the second row is the better guide for your own files**. Of its 6 misses, 4

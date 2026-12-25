@@ -55,7 +55,7 @@ Each `git push` to `main` updates the app. The first start downloads about 350 M
 memory.
 
 **What the fast engine cannot do.** It quotes sentences and calculates numbers, and writes no text of its own, so it does
-not explain, compare or reason beyond what a source states. See the results in the README before you rely on it.
+not compare or reason beyond what a source states. "Explain" shows the main parts of a file in the file's own words. See the results in the README before you rely on it.
 
 **Visitors.** There is no login. Each browser sees only its own uploads and questions, and everything is erased when the
 app restarts. Do not upload confidential files.

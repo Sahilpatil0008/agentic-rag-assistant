@@ -26,42 +26,42 @@
     "agentic": {
       "n": 36,
       "accuracy": 0.9444,
-      "citation_precision": 1.0,
+      "citation_precision": 0.9889,
       "citation_coverage": 0.9833,
       "retrieval_relevance": 0.9667,
-      "steps": 7.8611,
-      "tool_calls": 1.5278,
-      "retries": 0.1111,
-      "latency_ms": 1285.3611,
+      "steps": 7.6944,
+      "tool_calls": 1.4722,
+      "retries": 0.0833,
+      "latency_ms": 1199.25,
       "tokens": 0.0,
       "cost_usd": 0.0,
       "multi_hop_accuracy": 1.0,
-      "fully_correct": 33,
+      "fully_correct": 32,
       "by_category": {
         "cross-source": {
           "n": 6,
           "accuracy": 0.6667,
-          "latency_ms": 4585.5
+          "latency_ms": 4113.5
         },
         "database": {
           "n": 8,
           "accuracy": 1.0,
-          "latency_ms": 31.25
+          "latency_ms": 49.125
         },
         "insufficient": {
           "n": 6,
           "accuracy": 1.0,
-          "latency_ms": 760.5
+          "latency_ms": 770.0
         },
         "multi-hop": {
           "n": 8,
           "accuracy": 1.0,
-          "latency_ms": 1052.25
+          "latency_ms": 1085.625
         },
         "simple": {
           "n": 8,
           "accuracy": 1.0,
-          "latency_ms": 691.125
+          "latency_ms": 599.25
         }
       }
     }
@@ -81,7 +81,7 @@
       "steps": 6,
       "tool_calls": 1,
       "retries": 0,
-      "latency_ms": 748,
+      "latency_ms": 655,
       "tokens": 0,
       "cost_usd": 0.0
     },
@@ -99,7 +99,7 @@
       "steps": 6,
       "tool_calls": 1,
       "retries": 0,
-      "latency_ms": 671,
+      "latency_ms": 598,
       "tokens": 0,
       "cost_usd": 0.0
     },
@@ -117,7 +117,7 @@
       "steps": 6,
       "tool_calls": 1,
       "retries": 0,
-      "latency_ms": 654,
+      "latency_ms": 602,
       "tokens": 0,
       "cost_usd": 0.0
     },
@@ -135,7 +135,7 @@
       "steps": 6,
       "tool_calls": 1,
       "retries": 0,
-      "latency_ms": 656,
+      "latency_ms": 533,
       "tokens": 0,
       "cost_usd": 0.0
     },
@@ -153,7 +153,7 @@
       "steps": 6,
       "tool_calls": 1,
       "retries": 0,
-      "latency_ms": 665,
+      "latency_ms": 587,
       "tokens": 0,
       "cost_usd": 0.0
     },
@@ -171,7 +171,7 @@
       "steps": 6,
       "tool_calls": 1,
       "retries": 0,
-      "latency_ms": 709,
+      "latency_ms": 647,
       "tokens": 0,
       "cost_usd": 0.0
     },
@@ -189,7 +189,7 @@
       "steps": 6,
       "tool_calls": 1,
       "retries": 0,
-      "latency_ms": 724,
+      "latency_ms": 579,
       "tokens": 0,
       "cost_usd": 0.0
     },
@@ -207,7 +207,7 @@
       "steps": 6,
       "tool_calls": 1,
       "retries": 0,
-      "latency_ms": 702,
+      "latency_ms": 593,
       "tokens": 0,
       "cost_usd": 0.0
     },
@@ -225,7 +225,7 @@
       "steps": 10,
       "tool_calls": 2,
       "retries": 0,
-      "latency_ms": 681,
+      "latency_ms": 688,
       "tokens": 0,
       "cost_usd": 0.0
     },
@@ -243,7 +243,7 @@
       "steps": 13,
       "tool_calls": 3,
       "retries": 0,
-      "latency_ms": 1287,
+      "latency_ms": 1182,
       "tokens": 0,
       "cost_usd": 0.0
     },
@@ -261,7 +261,7 @@
       "steps": 10,
       "tool_calls": 2,
       "retries": 0,
-      "latency_ms": 813,
+      "latency_ms": 832,
       "tokens": 0,
       "cost_usd": 0.0
     },
@@ -279,7 +279,7 @@
       "steps": 10,
       "tool_calls": 2,
       "retries": 0,
-      "latency_ms": 685,
+      "latency_ms": 892,
       "tokens": 0,
       "cost_usd": 0.0
     },
@@ -297,7 +297,7 @@
       "steps": 10,
       "tool_calls": 2,
       "retries": 0,
-      "latency_ms": 1490,
+      "latency_ms": 1474,
       "tokens": 0,
       "cost_usd": 0.0
     },
@@ -315,7 +315,7 @@
       "steps": 10,
       "tool_calls": 2,
       "retries": 0,
-      "latency_ms": 1396,
+      "latency_ms": 1467,
       "tokens": 0,
       "cost_usd": 0.0
     },
@@ -333,7 +333,7 @@
       "steps": 10,
       "tool_calls": 2,
       "retries": 0,
-      "latency_ms": 1275,
+      "latency_ms": 1446,
       "tokens": 0,
       "cost_usd": 0.0
     },
@@ -351,7 +351,7 @@
       "steps": 10,
       "tool_calls": 2,
       "retries": 0,
-      "latency_ms": 791,
+      "latency_ms": 704,
       "tokens": 0,
       "cost_usd": 0.0
     },
@@ -361,15 +361,15 @@
       "system": "agentic",
       "question": "What does our handbook say about furniture returns, and what does Wikipedia say a restocking fee is?",
       "status": "completed",
-      "answer": "- Furniture can be returned **within 30 days of delivery**. [1]\n- A restocking fee is **a charge deducted from a refund to cover return costs**. [2]",
+      "answer": "- Furniture can be returned within 30 days of delivery. [1]\n- Assembled furniture carries a 15 percent restocking fee. [1]\n- Stationery can be returned within 7 days of delivery if unopened. [1]\n- Refunds are paid to the original payment method within 5 working days of the item reaching a hub. [1]",
       "accuracy": 1.0,
       "citation_precision": 1.0,
       "citation_coverage": 1.0,
-      "retrieval_relevance": 1.0,
-      "steps": 10,
-      "tool_calls": 2,
+      "retrieval_relevance": 0.5,
+      "steps": 6,
+      "tool_calls": 1,
       "retries": 0,
-      "latency_ms": 2009,
+      "latency_ms": 573,
       "tokens": 0,
       "cost_usd": 0.0
     },
@@ -379,15 +379,15 @@
       "system": "agentic",
       "question": "What does our document say LangGraph is, and who develops the LangChain framework?",
       "status": "completed",
-      "answer": "- LangGraph is **a framework for building stateful, multi-step AI applications as graphs**. [1]\n- LangChain founder LangChain was founded by **Harrison Chase**, previously an engineer on the entity linking team at Kensho and head of the machine learning team at Robust Intelligence, who released the first version of the framework in October 2022 to allow developers to connect large language models (LLMs) to data sources and external tools. [2]",
-      "accuracy": 1.0,
+      "answer": "- Conditional edges allow the workflow to branch based on intermediate results. [1]\n- The grader node evaluates retrieved evidence and routes back to the rewriter when evidence is insufficient, creating a retry loop. [1]\n- Every node reads the state, performs its work, and returns a partial update. [1]\n- Checkpointing in LangGraph allows workflows to pause and resume. [1]\n- This is useful for human-in-the-loop approval steps and for recovering from failures. [1]\n- Compared to linear chains, graph-based agents handle branching, loops, and parallel execution naturally. [1]\n- LangChain founder LangChain was founded by **Harrison Chase**, previously an engineer on the entity linking team at Kensho and head of the machine learning team at Robust Intelligence, who released the first version of the framework in October 2022 to allow developers to connect large language models (LLMs) to data sources and external tools. [2]",
+      "accuracy": 0.5,
       "citation_precision": 1.0,
       "citation_coverage": 1.0,
       "retrieval_relevance": 1.0,
       "steps": 12,
       "tool_calls": 3,
       "retries": 1,
-      "latency_ms": 5522,
+      "latency_ms": 5159,
       "tokens": 0,
       "cost_usd": 0.0
     },
@@ -396,16 +396,16 @@
       "category": "cross-source",
       "system": "agentic",
       "question": "How does our document describe pgvector, and what is the latest major version of PostgreSQL?",
-      "status": "partial",
-      "answer": "PostgreSQL with the pgvector extension is a production option that stores vectors alongside relational data. pgvector supports **cosine distance, dot product, and L2 distance operators**. [1]\n\nNot found in the sources: What is the latest major version of PostgreSQL?",
-      "accuracy": 0.5,
-      "citation_precision": 1.0,
+      "status": "completed",
+      "answer": "- PostgreSQL with the pgvector extension is a production option that stores vectors alongside relational data. pgvector supports cosine distance, dot product, and L2 distance operators. [1]\n- FAISS is simpler for prototypes and single-node deployments. pgvector is better when documents, users, and vectors must live in one transactional database with backups and access control. [1]\n- At query time, the user question is embedded with the same model. [2]\n- A vector database such as FAISS or pgvector finds the most similar chunks by cosine similarity. [2]\n- PostgreSQL **18** came out on 25 September 2025 and now runs on every major cloud. [3]",
+      "accuracy": 1.0,
+      "citation_precision": 0.6666666666666666,
       "citation_coverage": 1.0,
-      "retrieval_relevance": 0.5,
-      "steps": 12,
-      "tool_calls": 3,
-      "retries": 1,
-      "latency_ms": 2231,
+      "retrieval_relevance": 1.0,
+      "steps": 10,
+      "tool_calls": 2,
+      "retries": 0,
+      "latency_ms": 2454,
       "tokens": 0,
       "cost_usd": 0.0
     },
@@ -415,15 +415,15 @@
       "system": "agentic",
       "question": "Which of our regional hubs is in Norwich, and what county is Norwich in?",
       "status": "partial",
-      "answer": "Norwich (/\u02c8n\u0254\u02d0rw\u026at\u0283/ NOR-wich) is a city in **New London** County, Connecticut, United States. [1]\n\nNot found in the sources: Which of our regional hubs is in Norwich?",
-      "accuracy": 0.0,
+      "answer": "Norwich , city (district), administrative and historic county of **Norfolk**, England. [1]\n\nNot found in the sources: Which of our regional hubs is in Norwich?",
+      "accuracy": 0.5,
       "citation_precision": 1.0,
       "citation_coverage": 1.0,
       "retrieval_relevance": 1.0,
       "steps": 12,
       "tool_calls": 3,
       "retries": 1,
-      "latency_ms": 9612,
+      "latency_ms": 7686,
       "tokens": 0,
       "cost_usd": 0.0
     },
@@ -433,15 +433,15 @@
       "system": "agentic",
       "question": "Where was the Norvik Interiors plant that had a fire, and what country is that city in?",
       "status": "completed",
-      "answer": "- Norvik Interiors stopped production for 12 days in February after a fire at its **Aarhus** plant. [1]\n- Aarhus County or \u00c5rhus County (Danish: \u00c5rhus Amt) is a former county of **Denmark** (Danish: amt) on the Jutland peninsula. [2]",
-      "accuracy": 1.0,
+      "answer": "- Norvik Interiors stopped production for 12 days in February after a fire at its **Aarhus** plant. [1]\n- City of Smiles) it is the Danish city with the youngest demographics and home to **Scandinavia**'s largest university, Aarhus University.[2][8] Commercially, the city is the principal container port in the country, and major Danish companies such as Vestas, Arla Foods, Salling Group, and Jysk have their headquarters there. [2]",
+      "accuracy": 0.5,
       "citation_precision": 1.0,
       "citation_coverage": 1.0,
       "retrieval_relevance": 1.0,
       "steps": 12,
       "tool_calls": 3,
       "retries": 1,
-      "latency_ms": 6631,
+      "latency_ms": 7221,
       "tokens": 0,
       "cost_usd": 0.0
     },
@@ -459,7 +459,7 @@
       "steps": 10,
       "tool_calls": 2,
       "retries": 0,
-      "latency_ms": 1508,
+      "latency_ms": 1588,
       "tokens": 0,
       "cost_usd": 0.0
     },
@@ -477,7 +477,7 @@
       "steps": 6,
       "tool_calls": 1,
       "retries": 0,
-      "latency_ms": 30,
+      "latency_ms": 39,
       "tokens": 0,
       "cost_usd": 0.0
     },
@@ -495,7 +495,7 @@
       "steps": 6,
       "tool_calls": 1,
       "retries": 0,
-      "latency_ms": 27,
+      "latency_ms": 49,
       "tokens": 0,
       "cost_usd": 0.0
     },
@@ -513,7 +513,7 @@
       "steps": 6,
       "tool_calls": 1,
       "retries": 0,
-      "latency_ms": 31,
+      "latency_ms": 42,
       "tokens": 0,
       "cost_usd": 0.0
     },
@@ -531,7 +531,7 @@
       "steps": 6,
       "tool_calls": 1,
       "retries": 0,
-      "latency_ms": 34,
+      "latency_ms": 40,
       "tokens": 0,
       "cost_usd": 0.0
     },
@@ -549,7 +549,7 @@
       "steps": 6,
       "tool_calls": 1,
       "retries": 0,
-      "latency_ms": 40,
+      "latency_ms": 68,
       "tokens": 0,
       "cost_usd": 0.0
     },
@@ -567,7 +567,7 @@
       "steps": 6,
       "tool_calls": 1,
       "retries": 0,
-      "latency_ms": 31,
+      "latency_ms": 59,
       "tokens": 0,
       "cost_usd": 0.0
     },
@@ -585,7 +585,7 @@
       "steps": 6,
       "tool_calls": 1,
       "retries": 0,
-      "latency_ms": 26,
+      "latency_ms": 52,
       "tokens": 0,
       "cost_usd": 0.0
     },
@@ -603,7 +603,7 @@
       "steps": 6,
       "tool_calls": 1,
       "retries": 0,
-      "latency_ms": 31,
+      "latency_ms": 44,
       "tokens": 0,
       "cost_usd": 0.0
     },
@@ -621,7 +621,7 @@
       "steps": 6,
       "tool_calls": 1,
       "retries": 0,
-      "latency_ms": 813,
+      "latency_ms": 784,
       "tokens": 0,
       "cost_usd": 0.0
     },
@@ -639,7 +639,7 @@
       "steps": 6,
       "tool_calls": 1,
       "retries": 0,
-      "latency_ms": 637,
+      "latency_ms": 674,
       "tokens": 0,
       "cost_usd": 0.0
     },
@@ -657,7 +657,7 @@
       "steps": 6,
       "tool_calls": 1,
       "retries": 0,
-      "latency_ms": 707,
+      "latency_ms": 760,
       "tokens": 0,
       "cost_usd": 0.0
     },
@@ -675,7 +675,7 @@
       "steps": 6,
       "tool_calls": 1,
       "retries": 0,
-      "latency_ms": 714,
+      "latency_ms": 698,
       "tokens": 0,
       "cost_usd": 0.0
     },
@@ -693,7 +693,7 @@
       "steps": 6,
       "tool_calls": 1,
       "retries": 0,
-      "latency_ms": 825,
+      "latency_ms": 887,
       "tokens": 0,
       "cost_usd": 0.0
     },
@@ -711,7 +711,7 @@
       "steps": 6,
       "tool_calls": 1,
       "retries": 0,
-      "latency_ms": 867,
+      "latency_ms": 817,
       "tokens": 0,
       "cost_usd": 0.0
     }

@@ -42,6 +42,10 @@ def words(text: str) -> list[str]:
     return [stem(t) for t in re.findall(r"[a-z0-9]+", text.lower().replace("_", " "))]
 
 
+def is_rate(name: str) -> bool:
+    return bool(_RATE.search(name))
+
+
 def quote(name: str) -> str:
     return '"' + name.replace('"', '""') + '"'
 
